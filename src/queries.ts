@@ -6,6 +6,7 @@ import {
   type InfiniteData,
   type QueryKey,
 } from '@tanstack/react-query'
+import { NOT_AUTHENTICATED } from './auth-constants'
 import type { CreateIssueInput, Issue, LanePage } from './types'
 import {
   addIssueComment,
@@ -219,7 +220,12 @@ export function useTransitionSubtask(subtaskKey: string, parentKey: string) {
 }
 
 export function useMe() {
-  return useQuery({ queryKey: keys.me, queryFn: () => getMe(), staleTime: Infinity })
+  return useQuery({
+    queryKey: keys.me,
+    queryFn: () => getMe(),
+    staleTime: Infinity,
+    retry: (failureCount, error) => error.message !== NOT_AUTHENTICATED && failureCount < 1,
+  })
 }
 
 export function useBoards() {

@@ -102,6 +102,13 @@ async function refreshTokens(refreshToken: string) {
       refresh_token: refreshToken,
     }),
   })
+  // Atlassian returns 403 for a refresh token it will no longer accept.
+  // OAuth providers can also report an invalid grant as a 400.
+  if (res.status === 401 || res.status === 403) return null
+  if (res.status === 400) {
+    const body = await res.json().catch(() => null)
+    if (body?.error === 'invalid_grant') return null
+  }
   if (!res.ok) throw new Error(`token refresh failed: ${res.status}`)
   return (await res.json()) as { access_token: string; refresh_token?: string; expires_in: number }
 }
@@ -123,8 +130,12 @@ export async function getAuthContext(): Promise<JiraAuth | null> {
   if (!d.accessToken || !d.cloudId || !d.siteUrl) return null
 
   const expired = d.expiresAt != null && Date.now() > d.expiresAt - 60_000
-  if (expired && d.refreshToken) {
+  if (expired) {
+    if (!d.refreshToken) return null
     const t = await refreshTokens(d.refreshToken)
+    // Let a new sign-in replace the session. A failed refresh must not clear a
+    // cookie that a concurrent successful refresh may have just updated.
+    if (!t) return null
     await session.update({
       accessToken: t.access_token,
       refreshToken: t.refresh_token ?? d.refreshToken,
