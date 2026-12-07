@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDroppable } from '@dnd-kit/core'
 import type { Column as ColumnType } from '../types'
-import { keys, useLaneIssues } from '../queries'
+import { useLaneIssues, type StatusVars } from '../queries'
 import { errMsg } from '../util'
 import { Card } from './Card'
 
@@ -17,6 +17,7 @@ function Lane({
   dropStatusId,
   label,
   assigneeId,
+  moves,
   onTotal,
   onDelete,
   onOpen,
@@ -27,22 +28,36 @@ function Lane({
   dropStatusId: string
   label?: string
   assigneeId?: string
+  moves: StatusVars[]
   onTotal: (laneId: string, total: number | null) => void
   onDelete: (key: string) => void
   onOpen: (key: string) => void
 }) {
-  const laneKey = keys.laneIssues(boardId, statusIds, assigneeId)
-  const { data, error, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useLaneIssues(
+  const { data, error, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isLoading } = useLaneIssues(
     boardId,
     statusIds,
     assigneeId,
   )
-  const issues = data?.pages.flatMap((p) => p.issues) ?? []
-  const total = data?.pages[0]?.total ?? null
+  const pending = new Set(moves.map((move) => move.issue.key))
+  let issues = data?.pages.flatMap((page) => page.issues) ?? []
+  let total = data?.pages[0]?.total ?? null
+  // Draw only the pending card in its proposed lane. The underlying Jira pages
+  // stay intact, so a failed write can't undo changes to any other card.
+  for (const move of moves) {
+    if (!('targetStatusIds' in move) || move.boardId !== boardId) continue
+    const belongs = statusIds.includes(move.targetStatusIds[0]) &&
+      (assigneeId == null || move.issue.assignee?.accountId === assigneeId)
+    const present = issues.some((card) => card.key === move.issue.key)
+    if (present === belongs) continue
+    issues = belongs
+      ? [move.issue, ...issues]
+      : issues.filter((card) => card.key !== move.issue.key)
+    if (total != null) total = Math.max(0, total + (belongs ? 1 : -1))
+  }
 
   const { setNodeRef, isOver } = useDroppable({
     id: dropStatusId,
-    data: { targetKey: laneKey, targetStatusId: dropStatusId },
+    data: { statusIds },
   })
 
   // Report the lane's total up to the column (for its header badge).
@@ -59,16 +74,16 @@ function Lane({
   useEffect(() => {
     const root = bodyRef.current
     const target = sentinelRef.current
-    if (!root || !target || !hasNextPage) return
+    if (!root || !target || !hasNextPage || isFetching) return
     const obs = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && !isFetchingNextPage) fetchNextPage()
+        if (entries[0].isIntersecting) void fetchNextPage({ cancelRefetch: false })
       },
       { root, rootMargin: '120px' },
     )
     obs.observe(target)
     return () => obs.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, issues.length])
+  }, [hasNextPage, isFetching, fetchNextPage, issues.length])
 
   return (
     <div className={`lane${isOver ? ' over' : ''}`}>
@@ -78,7 +93,7 @@ function Lane({
           <span className="count">{total ?? '…'}</span>
         </div>
       )}
-      <div ref={setBodyRef} className="lane-body">
+      <div ref={setBodyRef} className="lane-body" data-lane={dropStatusId}>
         {isLoading && <div className="lane-note">Loading…</div>}
         {error && <div className="lane-note error">{errMsg(error)}</div>}
         {!isLoading && !error && issues.length === 0 && <div className="lane-note">No issues</div>}
@@ -86,7 +101,7 @@ function Lane({
           <Card
             key={issue.key}
             issue={issue}
-            sourceKey={laneKey}
+            pending={pending.has(issue.key)}
             onDelete={onDelete}
             onOpen={onOpen}
           />
@@ -102,12 +117,14 @@ export function Column({
   boardId,
   column,
   assigneeId,
+  moves,
   onDelete,
   onOpen,
 }: {
   boardId: string
   column: ColumnType
   assigneeId?: string
+  moves: StatusVars[]
   onDelete: (key: string) => void
   onOpen: (key: string) => void
 }) {
@@ -164,6 +181,7 @@ export function Column({
               dropStatusId={s.id}
               label={s.name}
               assigneeId={assigneeId}
+              moves={moves}
               onTotal={reportTotal}
               onDelete={onDelete}
               onOpen={onOpen}
@@ -176,6 +194,7 @@ export function Column({
             statusIds={column.statusIds}
             dropStatusId={column.statusIds[0]}
             assigneeId={assigneeId}
+            moves={moves}
             onTotal={reportTotal}
             onDelete={onDelete}
             onOpen={onOpen}

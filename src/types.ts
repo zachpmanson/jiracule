@@ -44,6 +44,7 @@ export interface Assignee {
 }
 
 export interface Issue {
+  id: string
   key: string
   summary: string
   statusId: string
@@ -75,6 +76,7 @@ export interface Comment {
 // A lightweight reference to a child (sub-)issue, as surfaced on the parent's
 // read-only `subtasks` field. Enough to render a row and click through to it.
 export interface SubtaskRef {
+  id: string
   key: string
   summary: string
   statusId: string

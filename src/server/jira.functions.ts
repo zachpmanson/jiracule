@@ -21,9 +21,9 @@ export const getBoardColumns = createServerFn({ method: 'GET' })
 
 export const getLaneIssues = createServerFn({ method: 'GET' })
   .middleware([authMiddleware])
-  .validator((d: { boardId: string; statusIds: string[]; assigneeId?: string; cursor?: string }) => d)
+  .validator((d: { boardId: string; statusIds: string[]; assigneeId?: string; cursor?: string; reconcileIds?: number[] }) => d)
   .handler(({ data, context }) =>
-    jira.laneIssues(context.jira, data.boardId, data.statusIds, data.assigneeId, data.cursor),
+    jira.laneIssues(context.jira, data.boardId, data.statusIds, data.assigneeId, data.cursor, data.reconcileIds),
   )
 
 export const getBoardAssignees = createServerFn({ method: 'GET' })
@@ -38,8 +38,8 @@ export const getProjectIssueTypes = createServerFn({ method: 'GET' })
 
 export const getIssueDetail = createServerFn({ method: 'GET' })
   .middleware([authMiddleware])
-  .validator((d: { issueKey: string }) => d)
-  .handler(({ data, context }) => jira.getIssueDetail(context.jira, data.issueKey))
+  .validator((d: { issueKey: string; reconcileIds?: number[] }) => d)
+  .handler(({ data, context }) => jira.getIssueDetail(context.jira, data.issueKey, data.reconcileIds))
 
 export const createIssue = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
@@ -119,8 +119,8 @@ export const addIssueComment = createServerFn({ method: 'POST' })
 
 export const moveIssue = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
-  .validator((d: { issueKey: string; targetStatusId: string }) => d)
-  .handler(({ data, context }) => jira.moveIssue(context.jira, data.issueKey, data.targetStatusId))
+  .validator((d: { issueKey: string; targetStatusIds: string[] }) => d)
+  .handler(({ data, context }) => jira.moveIssue(context.jira, data.issueKey, data.targetStatusIds))
 
 export const getIssueTransitions = createServerFn({ method: 'GET' })
   .middleware([authMiddleware])
@@ -129,11 +129,10 @@ export const getIssueTransitions = createServerFn({ method: 'GET' })
 
 export const transitionIssue = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
-  .validator((d: { issueKey: string; transitionId: string }) => d)
-  .handler(async ({ data, context }) => {
-    await jira.doTransition(context.jira, data.issueKey, data.transitionId)
-    return jira.getIssue(context.jira, data.issueKey)
-  })
+  .validator((d: { issueKey: string; transitionId: string; statusId: string }) => d)
+  .handler(({ data, context }) =>
+    jira.transitionAndReadIssue(context.jira, data.issueKey, data.transitionId, data.statusId),
+  )
 
 export const searchIssues = createServerFn({ method: 'GET' })
   .middleware([authMiddleware])

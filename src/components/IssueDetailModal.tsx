@@ -15,7 +15,7 @@ import {
   useProjectIssueTypes,
   useSearch,
   useTransitionIssue,
-  useTransitionSubtask,
+  useStatusMoves,
   useUpdateAssignee,
   useUpdateDescription,
   useUpdateLabels,
@@ -54,7 +54,8 @@ export function IssueDetailModal({
   const { data: issue, isLoading, error } = useIssueDetail(issueKey)
   const { data: transitions } = useIssueTransitions(issueKey)
   const { data: assignable } = useAssignableUsers(issueKey)
-  const applyTransition = useTransitionIssue(issueKey)
+  const applyTransition = useTransitionIssue(boardId, issue?.parent?.key)
+  const statusPending = useStatusMoves().some((move) => move.issue.key === issueKey)
   const updateAssignee = useUpdateAssignee(issueKey)
   const updateDesc = useUpdateDescription(issueKey)
   const updateSummary = useUpdateSummary(issueKey)
@@ -244,8 +245,11 @@ export function IssueDetailModal({
                     <StatusSelect
                       statusName={issue.statusName}
                       transitions={transitions}
-                      pending={applyTransition.isPending}
-                      onSelect={(id) => applyTransition.mutate(id)}
+                      pending={statusPending || applyTransition.isPending}
+                      onSelect={(id) => {
+                        const transition = transitions?.find((item) => item.id === id)
+                        if (transition && !statusPending) applyTransition.mutate({ issue, transition })
+                      }}
                     />
                   </dd>
                   <dt>Assignee</dt>
@@ -508,7 +512,8 @@ function SubtaskRow({
 }) {
   const del = useDeleteSubtask(parentKey, boardId)
   const { data: transitions } = useIssueTransitions(subtask.key)
-  const transition = useTransitionSubtask(subtask.key, parentKey)
+  const transition = useTransitionIssue(boardId, parentKey)
+  const statusPending = useStatusMoves().some((move) => move.issue.key === subtask.key)
   const assignee = useUpdateSubtaskAssignee(subtask.key, parentKey)
   return (
     <div className="subtask-row">
@@ -536,8 +541,11 @@ function SubtaskRow({
             <StatusSelect
               statusName={subtask.statusName}
               transitions={transitions}
-              pending={transition.isPending}
-              onSelect={(id) => transition.mutate(id)}
+              pending={statusPending || transition.isPending}
+              onSelect={(id) => {
+                const choice = transitions?.find((item) => item.id === id)
+                if (choice && !statusPending) transition.mutate({ issue: subtask, transition: choice })
+              }}
               className="subtask-status"
             />
             <button

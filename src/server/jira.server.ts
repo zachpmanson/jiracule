@@ -93,6 +93,7 @@ async function parseError(res: Response): Promise<string> {
 // --- raw Jira response shapes (only the fields we use) ---
 
 interface RawIssue {
+  id: string
   key: string
   fields: {
     summary: string
@@ -112,6 +113,7 @@ const LANE_PAGE_SIZE = 25
 function toIssue(ri: RawIssue): Issue {
   const f = ri.fields
   return {
+    id: ri.id,
     key: ri.key,
     summary: f.summary,
     statusId: f.status.id,
@@ -380,6 +382,7 @@ export async function laneIssues(
   statusIds: string[],
   assigneeId?: string,
   cursor?: string,
+  reconcileIds?: number[],
 ): Promise<LanePage> {
   const { projectId } = parseBoardKey(boardKey)
   const clauses = [`project = ${projectId}`]
@@ -393,6 +396,7 @@ export async function laneIssues(
     maxResults: LANE_PAGE_SIZE,
   }
   if (cursor) body.nextPageToken = cursor
+  if (reconcileIds?.length) body.reconcileIssues = reconcileIds
   const page = await jiraFetch<{ issues: RawIssue[]; nextPageToken?: string }>(
     auth,
     'POST',
@@ -478,7 +482,7 @@ function toAssignee(p?: RawPerson): Assignee | undefined {
 
 // getIssueDetail fetches the richer field set used by the detail modal and
 // flattens the ADF description into plain text.
-export async function getIssueDetail(auth: JiraAuth, issueKey: string): Promise<IssueDetail> {
+export async function getIssueDetail(auth: JiraAuth, issueKey: string, reconcileIds?: number[]): Promise<IssueDetail> {
   const ri = await jiraFetch<
     RawIssue & {
       fields: RawIssue['fields'] & {
@@ -488,15 +492,7 @@ export async function getIssueDetail(auth: JiraAuth, issueKey: string): Promise<
         updated?: string
         labels?: string[]
         parent?: { key: string; fields?: { summary?: string } }
-        subtasks?: Array<{
-          key: string
-          fields?: {
-            summary?: string
-            status?: { id: string; name: string }
-            issuetype?: { iconUrl?: string }
-            assignee?: RawPerson
-          }
-        }>
+        subtasks?: RawSubtask[]
         comment?: {
           comments?: Array<{
             id: string
@@ -524,7 +520,7 @@ export async function getIssueDetail(auth: JiraAuth, issueKey: string): Promise<
   // own priority sequence natively). A single subtask needs no sorting.
   const embeddedSubtasks: SubtaskRef[] = (f.subtasks ?? []).map(toSubtaskRef)
   const subtasks =
-    embeddedSubtasks.length > 1 ? await orderedSubtasks(auth, issueKey) : embeddedSubtasks
+    embeddedSubtasks.length > 1 ? await orderedSubtasks(auth, issueKey, reconcileIds) : embeddedSubtasks
   const comments: Comment[] = (f.comment?.comments ?? []).map((c) => ({
     id: c.id,
     author: toAssignee(c.author),
@@ -563,6 +559,7 @@ export async function getIssueDetail(auth: JiraAuth, issueKey: string): Promise<
 // The subset of a subtask's fields we surface, as returned both by a parent's
 // embedded `subtasks` field and by a JQL search over its children.
 interface RawSubtask {
+  id: string
   key: string
   fields?: {
     summary?: string
@@ -574,6 +571,7 @@ interface RawSubtask {
 
 function toSubtaskRef(s: RawSubtask): SubtaskRef {
   return {
+    id: s.id,
     key: s.key,
     summary: s.fields?.summary ?? '',
     statusId: s.fields?.status?.id ?? '',
@@ -586,11 +584,12 @@ function toSubtaskRef(s: RawSubtask): SubtaskRef {
 // orderedSubtasks lists a parent's subtasks ordered by priority then creation —
 // an ordering the embedded `subtasks` field can't express, so we ask Jira for it
 // directly via JQL.
-async function orderedSubtasks(auth: JiraAuth, parentKey: string): Promise<SubtaskRef[]> {
+async function orderedSubtasks(auth: JiraAuth, parentKey: string, reconcileIds?: number[]): Promise<SubtaskRef[]> {
   const r = await jiraFetch<{ issues: RawSubtask[] }>(auth, 'POST', '/rest/api/3/search/jql', {
     jql: `parent = "${parentKey}" ORDER BY priority DESC, created ASC`,
     fields: ['summary', 'status', 'issuetype', 'assignee'],
     maxResults: 100,
+    ...(reconcileIds?.length ? { reconcileIssues: reconcileIds } : {}),
   })
   return (r?.issues ?? []).map(toSubtaskRef)
 }
@@ -749,15 +748,26 @@ export async function search(auth: JiraAuth, jql: string): Promise<Issue[]> {
 export async function moveIssue(
   auth: JiraAuth,
   issueKey: string,
-  targetStatusId: string,
-): Promise<Issue> {
+  targetStatusIds: string[],
+) {
   const avail = await transitions(auth, issueKey)
-  const t = avail.find((tr) => tr.toStatusId === targetStatusId)
-  if (!t) {
-    throw new JiraError('no workflow transition from the current status into the target status', 409)
-  }
-  await doTransition(auth, issueKey, t.id)
-  return getIssue(auth, issueKey)
+  // Prefer the first status in the lane that this issue can actually enter.
+  const t = targetStatusIds.map((id) => avail.find((tr) => tr.toStatusId === id)).find(Boolean)
+  if (!t) throw new JiraError('No available workflow transition into this lane.', 409)
+  return transitionAndReadIssue(auth, issueKey, t.id, t.toStatusId)
+}
+
+export async function transitionAndReadIssue(
+  auth: JiraAuth,
+  issueKey: string,
+  transitionId: string,
+  fallbackStatusId: string,
+): Promise<{ issue: Issue | null; statusId: string }> {
+  await doTransition(auth, issueKey, transitionId)
+  // A failed read is not a failed write. Reconcile the board by numerical ID
+  // even if we can't read back the post-transition issue right away.
+  const issue = await getIssue(auth, issueKey).catch(() => null)
+  return { issue, statusId: issue?.statusId ?? fallbackStatusId }
 }
 
 // jqlQuote escapes a user string for embedding in a JQL double-quoted literal.

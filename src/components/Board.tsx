@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   DndContext,
   DragOverlay,
@@ -8,16 +8,14 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core'
-import type { QueryKey } from '@tanstack/react-query'
 import type { Column as ColumnType, Issue } from '../types'
-import { useMoveIssue } from '../queries'
+import { useMoveIssue, useStatusMoves } from '../queries'
+import { useCardMotion } from './useCardMotion'
 import { CardOverlay } from './Card'
 import { Column } from './Column'
 
-// Payloads carried on the dnd-kit draggable/droppable so the drop handler can
-// move a card between lane caches without a flat board array.
-type DragData = { issue: Issue; sourceKey: QueryKey }
-type DropData = { targetKey: QueryKey; targetStatusId: string }
+type DragData = { issue: Issue }
+type DropData = { statusIds: string[] }
 
 export function Board({
   boardId,
@@ -33,14 +31,18 @@ export function Board({
   onOpen: (key: string) => void
 }) {
   const move = useMoveIssue()
+  const pending = useStatusMoves()
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null)
+  const suppressMotion = useRef(new Map<string, symbol>())
+  const board = useCardMotion(boardId, assigneeId, suppressMotion)
 
   // A small activation distance so clicking a card / its delete button doesn't
   // start a drag.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
   function onDragStart(e: DragStartEvent) {
-    setActiveIssue((e.active.data.current as DragData | undefined)?.issue ?? null)
+    const issue = (e.active.data.current as DragData | undefined)?.issue ?? null
+    setActiveIssue(issue)
   }
 
   // A drop target carries its lane's query key and destination status. Dropping
@@ -52,21 +54,20 @@ export function Board({
     const active = e.active.data.current as DragData | undefined
     const target = e.over.data.current as DropData | undefined
     if (!active || !target) return
-    // Dropping back into the same lane is a no-op: no status movement, so send
-    // no transition request. This matters for pooled Agile columns, where the
-    // lane's drop target is its first status and a card there can live at a
-    // later status in the pool — without this check we'd fire a bogus
-    // transition to the first status and Jira rejects it ("no workflow
-    // transition from the current status into the target status").
-    if (active.sourceKey === target.targetKey) return
-    if (active.issue.statusId === target.targetStatusId) return
-    move.mutate({
-      issueKey: active.issue.key,
-      issue: active.issue,
-      sourceKey: active.sourceKey,
-      targetKey: target.targetKey,
-      targetStatusId: target.targetStatusId,
-    })
+    // A pooled lane represents every status it maps, not just its first.
+    if (target.statusIds.includes(active.issue.statusId)) return
+    const { issue } = active
+    if (pending.some((request) => request.issue.key === issue.key)) return
+    const drag = Symbol()
+    suppressMotion.current.set(issue.key, drag)
+    void move.mutateAsync({ issue, targetStatusIds: target.statusIds, boardId })
+      .catch(() => { /* The mutation reports the failure in a toast. */ })
+      .finally(() => {
+        // Let the rollback/confirmation render before allowing later non-drag motion.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (suppressMotion.current.get(issue.key) === drag) suppressMotion.current.delete(issue.key)
+        }))
+      })
   }
 
   return (
@@ -76,7 +77,7 @@ export function Board({
       onDragEnd={onDragEnd}
       onDragCancel={() => setActiveIssue(null)}
     >
-      <div className="board">
+      <div className="board" ref={board}>
         {columns.map((c, i) => (
           // Key by position, not name: a board can legitimately have two
           // columns with the same name (e.g. two "Backlog" columns).
@@ -85,6 +86,7 @@ export function Board({
             boardId={boardId}
             column={c}
             assigneeId={assigneeId}
+            moves={pending}
             onDelete={onDelete}
             onOpen={onOpen}
           />

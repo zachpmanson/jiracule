@@ -1,6 +1,7 @@
 import {
   useInfiniteQuery,
   useMutation,
+  useMutationState,
   useQuery,
   useQueryClient,
   type InfiniteData,
@@ -9,7 +10,7 @@ import {
 import { NOT_AUTHENTICATED } from './auth-constants'
 import { useToast } from './components/Toasts'
 import { errMsg } from './util'
-import type { CreateIssueInput, Issue, LanePage } from './types'
+import type { Board, CreateIssueInput, Issue, LanePage, Transition } from './types'
 import {
   addIssueComment,
   createIssue,
@@ -60,9 +61,8 @@ export const keys = {
 // assignee, status — also shows on board cards). Shared by the field-editing
 // mutations below so their invalidation can't drift apart. The lane card
 // queries live under the ['board', …] prefix (see keys.lanes), so refetch those
-// too — otherwise a status change never moves the card between columns. Jira's
-// search index lags a transition, so reconcile again after a delay (the same
-// eventual-consistency guard the drag-move path uses).
+// too. Jira's search index can lag a field edit, so refresh again after a delay.
+// Status changes have their own read-after-write reconciliation below.
 function invalidateIssueAndBoards(qc: ReturnType<typeof useQueryClient>, issueKey: string) {
   qc.invalidateQueries({ queryKey: keys.issue(issueKey) })
   qc.invalidateQueries({ queryKey: keys.boards })
@@ -71,9 +71,13 @@ function invalidateIssueAndBoards(qc: ReturnType<typeof useQueryClient>, issueKe
 }
 
 export function useIssueDetail(issueKey: string | null) {
+  const qc = useQueryClient()
   return useQuery({
     queryKey: keys.issue(issueKey ?? ''),
-    queryFn: () => getIssueDetail({ data: { issueKey: issueKey! } }),
+    queryFn: () => getIssueDetail({ data: {
+      issueKey: issueKey!,
+      reconcileIds: recentStatusIds(qc, issueKey!.split('-')[0]),
+    } }),
     enabled: !!issueKey,
   })
 }
@@ -201,33 +205,15 @@ export function useIssueTransitions(issueKey: string | null) {
 
 // Applies a specific workflow transition, then refreshes the issue and the
 // board (status shows on cards too).
-export function useTransitionIssue(issueKey: string) {
+export function useTransitionIssue(boardId?: string, parentKey?: string) {
   const qc = useQueryClient()
   const notify = useToast()
   return useMutation({
-    mutationFn: (transitionId: string) => transitionIssue({ data: { issueKey, transitionId } }),
-    onError: (error) => notify(`Could not change status for ${issueKey}: ${errMsg(error)}`, 'error'),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.transitions(issueKey) })
-      invalidateIssueAndBoards(qc, issueKey)
-    },
-  })
-}
-
-// Like useTransitionIssue, but for a subtask edited from within its parent's
-// detail: also refreshes the parent so the subtask row's status reflects the
-// change (the row is rendered from the parent's cached detail, not the subtask's).
-export function useTransitionSubtask(subtaskKey: string, parentKey: string) {
-  const qc = useQueryClient()
-  const notify = useToast()
-  return useMutation({
-    mutationFn: (transitionId: string) => transitionIssue({ data: { issueKey: subtaskKey, transitionId } }),
-    onError: (error) => notify(`Could not change status for ${subtaskKey}: ${errMsg(error)}`, 'error'),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.transitions(subtaskKey) })
-      qc.invalidateQueries({ queryKey: keys.issue(parentKey) })
-      invalidateIssueAndBoards(qc, subtaskKey)
-    },
+    mutationKey: issueStatusMutation,
+    mutationFn: ({ issue, transition }: { issue: Issue; transition: Transition }) =>
+      transitionIssue({ data: { issueKey: issue.key, transitionId: transition.id, statusId: transition.toStatusId } }),
+    onError: (error, { issue }) => notify(`Could not change status for ${issue.key}: ${errMsg(error)}`, 'error'),
+    onSuccess: (result, { issue, transition }) => confirmStatusMove(qc, boardId, issue, result, transition.toStatusName, parentKey),
   })
 }
 
@@ -255,13 +241,22 @@ export function useBoardColumns(boardId: string) {
 // One lane's issues, paginated. assigneeId (undefined = all) narrows the query
 // server-side. Callers flatten `data.pages` for rendering and read the first
 // page's `total` for the count badge.
+type LaneCursor = { cursor: string; reconcileIds: number[] }
+
 export function useLaneIssues(boardId: string, statusIds: string[], assigneeId?: string) {
+  const qc = useQueryClient()
   return useInfiniteQuery({
     queryKey: keys.laneIssues(boardId, statusIds, assigneeId),
-    queryFn: ({ pageParam }) =>
-      getLaneIssues({ data: { boardId, statusIds, assigneeId, cursor: pageParam } }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    queryFn: async ({ pageParam }) => {
+      // Keep the same IDs on every page of a cursor chain. A refetch starts a
+      // new chain from page one and snapshots the then-current IDs.
+      const projectKey = qc.getQueryData<Board[]>(keys.boards)?.find((board) => board.id === boardId)?.projectKey
+      const reconcileIds = pageParam?.reconcileIds ?? recentStatusIds(qc, projectKey)
+      const page = await getLaneIssues({ data: { boardId, statusIds, assigneeId, cursor: pageParam?.cursor, reconcileIds } })
+      return { ...page, reconcileIds }
+    },
+    initialPageParam: undefined as LaneCursor | undefined,
+    getNextPageParam: (last) => last.nextCursor ? { cursor: last.nextCursor, reconcileIds: last.reconcileIds } : undefined,
   })
 }
 
@@ -353,109 +348,117 @@ export function useDeleteIssue(boardId: string) {
   })
 }
 
-type LaneData = InfiniteData<LanePage, string | undefined>
-type MoveVars = {
-  issueKey: string
-  issue: Issue
-  sourceKey: QueryKey
-  targetKey: QueryKey
-  targetStatusId: string
-}
-
-// Remove an issue from a lane's paged cache, decrementing its total.
-function removeFromLane(data: LaneData | undefined, issueKey: string): LaneData | undefined {
-  if (!data) return data
-  return {
-    ...data,
-    pages: data.pages.map((p, i) => ({
-      ...p,
-      issues: p.issues.filter((x) => x.key !== issueKey),
-      total: i === 0 && p.total != null ? Math.max(0, p.total - 1) : p.total,
-    })),
-  }
-}
-
-// Prepend an issue to a lane's first page, incrementing its total.
-function prependToLane(data: LaneData | undefined, issue: Issue): LaneData | undefined {
-  if (!data) return data
-  return {
-    ...data,
-    pages: data.pages.map((p, i) =>
-      i === 0
-        ? {
-            ...p,
-            issues: [issue, ...p.issues.filter((x) => x.key !== issue.key)],
-            total: p.total != null ? p.total + 1 : p.total,
-          }
-        : { ...p, issues: p.issues.filter((x) => x.key !== issue.key) },
-    ),
-  }
-}
-
-// How long to wait after a transition before refetching the affected lanes.
-// Jira's /search/jql index is eventually consistent; refetching sooner re-reads
-// the issue under its pre-transition status and undoes the optimistic move.
+// Generic field edits still use a delayed refresh. Status writes use Jira's
+// stronger per-issue search read instead of relying on a timer for correctness.
 const RECONCILE_DELAY_MS = 2500
+const issueStatusMutation = ['issue-status'] as const
+const recentStatusWrites = ['recent-status-writes'] as const
+const STATUS_RECONCILE_MS = 2 * 60_000
 
-// Invalidate the source lane (and target, when distinct) so they refetch and
-// realign with Jira. Shared by the move mutation's success/error paths.
-function reconcile(qc: ReturnType<typeof useQueryClient>, sourceKey: QueryKey, targetKey: QueryKey) {
-  qc.invalidateQueries({ queryKey: sourceKey })
-  if (JSON.stringify(sourceKey) !== JSON.stringify(targetKey))
-    qc.invalidateQueries({ queryKey: targetKey })
+type Client = ReturnType<typeof useQueryClient>
+type LaneData = InfiniteData<LanePage & { reconcileIds: number[] }, LaneCursor | undefined>
+type RecentStatusWrite = { id: number; project: string; expires: number }
+type DragMove = { issue: Issue; targetStatusIds: string[]; boardId: string }
+export type StatusVars = DragMove | { issue: Issue; transition: Transition }
+
+function recentStatusIds(qc: Client, project?: string) {
+  const now = Date.now()
+  return (qc.getQueryData<RecentStatusWrite[]>(recentStatusWrites) ?? [])
+    .filter((write) => write.project === project && write.expires > now)
+    .map((write) => write.id)
+    .slice(-50)
 }
 
-// Optimistically moves the card from its source lane into the target lane (or
-// just flips its status within a pooled lane), rolling back both caches if the
-// workflow rejects the transition, then reconciles with a refetch.
+function rememberStatusWrite(qc: Client, project: string, issue: Issue) {
+  const id = Number(issue.id)
+  if (!Number.isSafeInteger(id) || id <= 0) return
+  const now = Date.now()
+  qc.setQueryData<RecentStatusWrite[]>(recentStatusWrites, (current) => [
+    ...(current ?? []).filter((write) => write.id !== id && write.expires > now),
+    { id, project, expires: now + STATUS_RECONCILE_MS },
+  ].slice(-100))
+}
+
+function laneAllowsIssue(queryKey: QueryKey, issue: Issue) {
+  const [, , , statusIds, assigneeId] = queryKey
+  return typeof statusIds === 'string' && statusIds.split(',').includes(issue.statusId) &&
+    (assigneeId === 'all' || issue.assignee?.accountId === assigneeId)
+}
+
+function patchLane(data: LaneData, issue: Issue, belongs: boolean): LaneData {
+  const present = data.pages.some((page) => page.issues.some((card) => card.key === issue.key))
+  if (!present && !belongs) return data
+  return {
+    ...data,
+    pages: data.pages.map((page, i) => {
+      let issues = page.issues
+      if (!belongs) issues = issues.filter((card) => card.key !== issue.key)
+      else if (present) issues = issues.map((card) => card.key === issue.key ? issue : card)
+      else if (i === 0) issues = [issue, ...issues]
+      const total = i === 0 && page.total != null
+        ? Math.max(0, page.total + Number(belongs) - Number(present))
+        : page.total
+      return { ...page, issues, total }
+    }),
+  }
+}
+
+async function confirmStatusMove(
+  qc: Client,
+  boardId: string | undefined,
+  oldIssue: Issue,
+  result: { issue: Issue | null; statusId: string },
+  statusName?: string,
+  parentKey?: string,
+) {
+  const key = oldIssue.key
+  const project = key.split('-')[0]
+  rememberStatusWrite(qc, project, result.issue ?? oldIssue)
+  const boards = qc.getQueryData<Board[]>(keys.boards)
+  const boardIds = new Set((boards ?? []).filter((b) => b.projectKey === project).map((b) => b.id))
+  if (!boards && boardId) boardIds.add(boardId)
+  if (boardIds.size) {
+    const lanes = { queryKey: ['board'], predicate: ({ queryKey }: { queryKey: QueryKey }) =>
+      queryKey[2] === 'lane' && typeof queryKey[1] === 'string' && boardIds.has(queryKey[1]) }
+    await qc.cancelQueries(lanes)
+    // Update only this card, and only boards where this card was loaded. The
+    // reconciled refetch below then supplies the server's ordering and pages.
+    const entries = qc.getQueriesData<LaneData>(lanes)
+    const latest = entries.flatMap(([, lane]) => lane?.pages.flatMap((page) => page.issues) ?? [])
+      .find((card) => card.key === key) ?? oldIssue
+    const issue = result.issue ?? {
+      ...latest, statusId: result.statusId, statusName: statusName ?? latest.statusName,
+    }
+    const loadedBoards = new Set(entries.filter(([, lane]) =>
+      lane?.pages.some((page) => page.issues.some((card) => card.key === key)),
+    ).map(([laneKey]) => laneKey[1]))
+    for (const [laneKey, lane] of entries) {
+      if (lane && loadedBoards.has(laneKey[1])) {
+        qc.setQueryData(laneKey, patchLane(lane, issue, laneAllowsIssue(laneKey, issue)))
+      }
+    }
+    void qc.invalidateQueries(lanes)
+  }
+  void qc.invalidateQueries({ queryKey: keys.transitions(key) })
+  void qc.invalidateQueries({ queryKey: keys.issue(key), exact: true })
+  if (parentKey) void qc.invalidateQueries({ queryKey: keys.issue(parentKey), exact: true })
+}
+
+export function useStatusMoves() {
+  return useMutationState({
+    filters: { mutationKey: issueStatusMutation, status: 'pending' },
+    select: (mutation) => mutation.state.variables as StatusVars | undefined,
+  }).filter((move): move is StatusVars => !!move)
+}
+
 export function useMoveIssue() {
   const qc = useQueryClient()
   const notify = useToast()
   return useMutation({
-    mutationFn: ({ issueKey, targetStatusId }: MoveVars) =>
-      moveIssue({ data: { issueKey, targetStatusId } }),
-    onMutate: async ({ issueKey, issue, sourceKey, targetKey, targetStatusId }: MoveVars) => {
-      const sameLane = JSON.stringify(sourceKey) === JSON.stringify(targetKey)
-      await qc.cancelQueries({ queryKey: sourceKey })
-      const prevSource = qc.getQueryData<LaneData>(sourceKey)
-      const moved = { ...issue, statusId: targetStatusId }
-      if (sameLane) {
-        // Status changes but the card stays in the same (pooled) lane.
-        qc.setQueryData<LaneData>(sourceKey, (d) =>
-          d
-            ? {
-                ...d,
-                pages: d.pages.map((p) => ({
-                  ...p,
-                  issues: p.issues.map((x) => (x.key === issueKey ? moved : x)),
-                })),
-              }
-            : d,
-        )
-        return { prevSource, prevTarget: undefined, sourceKey, targetKey }
-      }
-      await qc.cancelQueries({ queryKey: targetKey })
-      const prevTarget = qc.getQueryData<LaneData>(targetKey)
-      qc.setQueryData<LaneData>(sourceKey, (d) => removeFromLane(d, issueKey))
-      qc.setQueryData<LaneData>(targetKey, (d) => prependToLane(d, moved))
-      return { prevSource, prevTarget, sourceKey, targetKey }
-    },
-    onError: (error, { issueKey }, ctx) => {
-      notify(`Could not move ${issueKey}: ${errMsg(error)}`, 'error')
-      if (!ctx) return
-      if (ctx.prevSource) qc.setQueryData(ctx.sourceKey, ctx.prevSource)
-      if (ctx.prevTarget) qc.setQueryData(ctx.targetKey, ctx.prevTarget)
-      // A failed move: reconcile immediately so the rolled-back caches match Jira.
-      reconcile(qc, ctx.sourceKey, ctx.targetKey)
-    },
-    onSuccess: (_data, _vars, ctx) => {
-      // The optimistic caches already reflect the move. Jira's /search/jql index
-      // is eventually consistent and lags a transition by up to a few seconds, so
-      // refetching *now* would re-read the issue under its old status and snap the
-      // card back into the source lane. Wait for the index to catch up, then
-      // reconcile (ordering, totals, any status Jira routed the transition to).
-      setTimeout(() => reconcile(qc, ctx.sourceKey, ctx.targetKey), RECONCILE_DELAY_MS)
-    },
+    mutationKey: issueStatusMutation,
+    mutationFn: ({ issue, targetStatusIds }: DragMove) => moveIssue({ data: { issueKey: issue.key, targetStatusIds } }),
+    onError: (error, { issue }) => notify(`Could not move ${issue.key}: ${errMsg(error)}`, 'error'),
+    onSuccess: (result, { issue, boardId }) => confirmStatusMove(qc, boardId, issue, result),
   })
 }
 
