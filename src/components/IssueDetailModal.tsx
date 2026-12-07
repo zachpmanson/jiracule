@@ -245,7 +245,6 @@ export function IssueDetailModal({
                       statusName={issue.statusName}
                       transitions={transitions}
                       pending={applyTransition.isPending}
-                      error={applyTransition.error}
                       onSelect={(id) => applyTransition.mutate(id)}
                     />
                   </dd>
@@ -255,7 +254,6 @@ export function IssueDetailModal({
                       assignee={issue.assignee}
                       assignable={assignable}
                       pending={updateAssignee.isPending}
-                      error={updateAssignee.error}
                       onSelect={(id) => updateAssignee.mutate(id)}
                     />
                   </dd>
@@ -331,7 +329,6 @@ export function IssueDetailModal({
                         </option>
                       ))}
                     </select>
-                    <InlineError error={updatePriority.error} />
                   </dd>
                   <dt>Labels</dt>
                   <dd>
@@ -533,7 +530,6 @@ function SubtaskRow({
               assignee={subtask.assignee}
               assignable={assignable}
               pending={assignee.isPending}
-              error={assignee.error}
               onSelect={(id) => assignee.mutate(id)}
               className="subtask-assignee"
             />
@@ -541,7 +537,6 @@ function SubtaskRow({
               statusName={subtask.statusName}
               transitions={transitions}
               pending={transition.isPending}
-              error={transition.error}
               onSelect={(id) => transition.mutate(id)}
               className="subtask-status"
             />
@@ -567,7 +562,6 @@ function SubtaskRow({
           {subtask.summary}
         </button>
       </div>
-      <InlineError error={del.error} />
     </div>
   )
 }

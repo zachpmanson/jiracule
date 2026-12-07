@@ -7,6 +7,8 @@ import {
   type QueryKey,
 } from '@tanstack/react-query'
 import { NOT_AUTHENTICATED } from './auth-constants'
+import { useToast } from './components/Toasts'
+import { errMsg } from './util'
 import type { CreateIssueInput, Issue, LanePage } from './types'
 import {
   addIssueComment,
@@ -106,9 +108,11 @@ export function useAssignableUsers(issueKey: string | null) {
 // cards and drives the assignee filter).
 export function useUpdateAssignee(issueKey: string) {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (accountId: string | null) =>
       updateIssueAssignee({ data: { issueKey, accountId } }),
+    onError: (error) => notify(`Could not change assignee for ${issueKey}: ${errMsg(error)}`, 'error'),
     onSuccess: () => invalidateIssueAndBoards(qc, issueKey),
   })
 }
@@ -117,9 +121,11 @@ export function useUpdateAssignee(issueKey: string) {
 // detail: also refreshes the parent so the subtask row reflects the change.
 export function useUpdateSubtaskAssignee(subtaskKey: string, parentKey: string) {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (accountId: string | null) =>
       updateIssueAssignee({ data: { issueKey: subtaskKey, accountId } }),
+    onError: (error) => notify(`Could not change assignee for ${subtaskKey}: ${errMsg(error)}`, 'error'),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.issue(parentKey) })
       invalidateIssueAndBoards(qc, subtaskKey)
@@ -140,8 +146,10 @@ export function useUpdateParent(issueKey: string) {
 // shows on cards).
 export function useUpdatePriority(issueKey: string) {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (priorityName: string) => updateIssuePriority({ data: { issueKey, priorityName } }),
+    onError: (error) => notify(`Could not change priority for ${issueKey}: ${errMsg(error)}`, 'error'),
     onSuccess: () => invalidateIssueAndBoards(qc, issueKey),
   })
 }
@@ -195,8 +203,10 @@ export function useIssueTransitions(issueKey: string | null) {
 // board (status shows on cards too).
 export function useTransitionIssue(issueKey: string) {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (transitionId: string) => transitionIssue({ data: { issueKey, transitionId } }),
+    onError: (error) => notify(`Could not change status for ${issueKey}: ${errMsg(error)}`, 'error'),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.transitions(issueKey) })
       invalidateIssueAndBoards(qc, issueKey)
@@ -209,8 +219,10 @@ export function useTransitionIssue(issueKey: string) {
 // change (the row is rendered from the parent's cached detail, not the subtask's).
 export function useTransitionSubtask(subtaskKey: string, parentKey: string) {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (transitionId: string) => transitionIssue({ data: { issueKey: subtaskKey, transitionId } }),
+    onError: (error) => notify(`Could not change status for ${subtaskKey}: ${errMsg(error)}`, 'error'),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.transitions(subtaskKey) })
       qc.invalidateQueries({ queryKey: keys.issue(parentKey) })
@@ -276,9 +288,13 @@ function reconcileNewIssue(qc: ReturnType<typeof useQueryClient>, boardId: strin
 
 export function useCreateIssue(boardId: string) {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (input: CreateIssueInput) => createIssue({ data: input }),
-    onSuccess: () => reconcileNewIssue(qc, boardId),
+    onSuccess: (issue) => {
+      notify(`Created ${issue.key}.`, 'success')
+      reconcileNewIssue(qc, boardId)
+    },
   })
 }
 
@@ -297,9 +313,11 @@ export function useProjectIssueTypes(projectKey: string | null) {
 // the subtask list updates) and the board (the subtask is also a card).
 export function useCreateSubtask(parentKey: string, boardId?: string) {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (input: CreateIssueInput) => createIssue({ data: { ...input, parentKey } }),
-    onSuccess: () => {
+    onSuccess: (issue) => {
+      notify(`Created ${issue.key}.`, 'success')
       qc.invalidateQueries({ queryKey: keys.issue(parentKey) })
       if (boardId) reconcileNewIssue(qc, boardId)
     },
@@ -310,9 +328,12 @@ export function useCreateSubtask(parentKey: string, boardId?: string) {
 // (used when removing a subtask from the detail modal).
 export function useDeleteSubtask(parentKey: string, boardId?: string) {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (issueKey: string) => deleteIssue({ data: { issueKey } }),
-    onSuccess: () => {
+    onError: (error, issueKey) => notify(`Could not delete ${issueKey}: ${errMsg(error)}`, 'error'),
+    onSuccess: (_data, issueKey) => {
+      notify(`Deleted ${issueKey}.`, 'success')
       qc.invalidateQueries({ queryKey: keys.issue(parentKey) })
       if (boardId) qc.invalidateQueries({ queryKey: keys.lanes(boardId) })
     },
@@ -321,9 +342,14 @@ export function useDeleteSubtask(parentKey: string, boardId?: string) {
 
 export function useDeleteIssue(boardId: string) {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (issueKey: string) => deleteIssue({ data: { issueKey } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.lanes(boardId) }),
+    onError: (error, issueKey) => notify(`Could not delete ${issueKey}: ${errMsg(error)}`, 'error'),
+    onSuccess: (_data, issueKey) => {
+      notify(`Deleted ${issueKey}.`, 'success')
+      return qc.invalidateQueries({ queryKey: keys.lanes(boardId) })
+    },
   })
 }
 
@@ -384,6 +410,7 @@ function reconcile(qc: ReturnType<typeof useQueryClient>, sourceKey: QueryKey, t
 // workflow rejects the transition, then reconciles with a refetch.
 export function useMoveIssue() {
   const qc = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: ({ issueKey, targetStatusId }: MoveVars) =>
       moveIssue({ data: { issueKey, targetStatusId } }),
@@ -413,7 +440,8 @@ export function useMoveIssue() {
       qc.setQueryData<LaneData>(targetKey, (d) => prependToLane(d, moved))
       return { prevSource, prevTarget, sourceKey, targetKey }
     },
-    onError: (_err, _vars, ctx) => {
+    onError: (error, { issueKey }, ctx) => {
+      notify(`Could not move ${issueKey}: ${errMsg(error)}`, 'error')
       if (!ctx) return
       if (ctx.prevSource) qc.setQueryData(ctx.sourceKey, ctx.prevSource)
       if (ctx.prevTarget) qc.setQueryData(ctx.targetKey, ctx.prevTarget)

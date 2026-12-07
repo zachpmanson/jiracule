@@ -3,6 +3,8 @@ import type { Assignee } from '../types'
 import { useCreateIssue, useSearch } from '../queries'
 import { InlineError } from './InlineError'
 
+const JIRA_DEFAULT_ASSIGNEE = 'jira-default'
+
 export function CreateIssueDialog({
   boardId,
   defaultProjectKey,
@@ -21,19 +23,20 @@ export function CreateIssueDialog({
   const [issueType, setIssueType] = useState('Task')
   const [summary, setSummary] = useState('')
   const [description, setDescription] = useState('')
-  const [assigneeId, setAssigneeId] = useState('')
+  const [assigneeChoice, setAssigneeChoice] = useState<string>()
+  const assigneeId = assigneeChoice ?? me?.accountId ?? JIRA_DEFAULT_ASSIGNEE
   const [parent, setParent] = useState<{ key: string; summary: string } | null>(null)
 
   function submit(e: React.SyntheticEvent) {
     e.preventDefault()
-    if (!projectKey.trim() || !summary.trim()) return
+    if (create.isPending || !projectKey.trim() || !summary.trim()) return
     create.mutate(
       {
         projectKey: projectKey.trim(),
         issueType: issueType.trim() || 'Task',
         summary: summary.trim(),
         description: description.trim() || undefined,
-        assigneeId: assigneeId || undefined,
+        assigneeId: assigneeId === JIRA_DEFAULT_ASSIGNEE ? undefined : assigneeId || null,
         parentKey: parent?.key,
       },
       { onSuccess: onClose },
@@ -65,14 +68,15 @@ export function CreateIssueDialog({
               // Enter is a newline here; Cmd/Ctrl+Enter submits like the text inputs do.
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(e)
             }}
-            rows={3}
+            rows={9}
           />
         </label>
         <label>
           Assignee
-          <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
-            <option value="">Unassigned</option>
+          <select value={assigneeId} onChange={(e) => setAssigneeChoice(e.target.value)}>
             {me && <option value={me.accountId}>Assign to me</option>}
+            <option value="">Unassigned</option>
+            <option value={JIRA_DEFAULT_ASSIGNEE}>Use Jira default</option>
             {/* The current user is covered by “Assign to me” above — don't list them twice. */}
             {assignees
               .filter((a) => !me || a.accountId !== me.accountId)

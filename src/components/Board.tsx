@@ -11,7 +11,6 @@ import {
 import type { QueryKey } from '@tanstack/react-query'
 import type { Column as ColumnType, Issue } from '../types'
 import { useMoveIssue } from '../queries'
-import { errMsg } from '../util'
 import { CardOverlay } from './Card'
 import { Column } from './Column'
 
@@ -71,34 +70,31 @@ export function Board({
   }
 
   return (
-    <>
-      {move.isError && <div className="banner error">Move failed: {errMsg(move.error)}</div>}
-      <DndContext
-        sensors={sensors}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
-        onDragCancel={() => setActiveIssue(null)}
-      >
-        <div className="board">
-          {columns.map((c, i) => (
-            // Key by position, not name: a board can legitimately have two
-            // columns with the same name (e.g. two "Backlog" columns).
-            <Column
-              key={i}
-              boardId={boardId}
-              column={c}
-              assigneeId={assigneeId}
-              onDelete={onDelete}
-              onOpen={onOpen}
-            />
-          ))}
-        </div>
-        {/* No drop animation: the card shouldn't fly back to its origin — the
-            optimistic move drops it straight into the target lane. */}
-        <DragOverlay dropAnimation={null}>
-          {activeIssue ? <CardOverlay issue={activeIssue} /> : null}
-        </DragOverlay>
-      </DndContext>
-    </>
+    <DndContext
+      sensors={sensors}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onDragCancel={() => setActiveIssue(null)}
+    >
+      <div className="board">
+        {columns.map((c, i) => (
+          // Key by position, not name: a board can legitimately have two
+          // columns with the same name (e.g. two "Backlog" columns).
+          <Column
+            key={i}
+            boardId={boardId}
+            column={c}
+            assigneeId={assigneeId}
+            onDelete={onDelete}
+            onOpen={onOpen}
+          />
+        ))}
+      </div>
+      {/* No drop animation: the card shouldn't fly back to its origin — the
+          optimistic move drops it straight into the target lane. */}
+      <DragOverlay dropAnimation={null}>
+        {activeIssue ? <CardOverlay issue={activeIssue} /> : null}
+      </DragOverlay>
+    </DndContext>
   )
 }

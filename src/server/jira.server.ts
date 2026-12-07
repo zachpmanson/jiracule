@@ -620,7 +620,8 @@ export async function createIssue(auth: JiraAuth, input: CreateIssueInput): Prom
     summary: input.summary,
   }
   if (input.description) fields.description = markdownToAdf(input.description)
-  if (input.assigneeId) fields.assignee = { accountId: input.assigneeId }
+  if (input.assigneeId === null) fields.assignee = null
+  else if (input.assigneeId) fields.assignee = { accountId: input.assigneeId }
   if (input.parentKey) fields.parent = { key: input.parentKey }
   const r = await jiraFetch<{ key: string }>(auth, 'POST', '/rest/api/3/issue', { fields })
   return r!.key

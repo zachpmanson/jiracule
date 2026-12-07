@@ -179,13 +179,38 @@ button.primary {
   color: var(--danger);
 }
 
-.banner.error {
-  color: var(--danger);
-  font-size: 13px;
-  padding: 8px 12px;
-  margin-bottom: 8px;
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
+.toast-stack {
+  position: fixed;
+  z-index: 100;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: min(360px, calc(100vw - 32px));
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-inline-start: 4px solid var(--good);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+.toast-error {
+  border-inline-start-color: var(--danger);
+}
+.toast button {
+  pointer-events: auto;
+  flex: none;
+  min-width: 32px;
+  min-height: 32px;
 }
 
 /* --- toolbar --- */
@@ -535,9 +560,15 @@ button.search-item:hover {
   margin-top: 8px;
 }
 
-/* Roomier create dialog. */
+/* Keep the larger description and submit controls reachable on short screens. */
 .modal.modal-create {
   width: 560px;
+  max-height: 92vh;
+  max-height: 92dvh;
+  overflow: auto;
+}
+.modal-create > * {
+  flex-shrink: 0;
 }
 .create-parent {
   display: flex;
@@ -546,6 +577,10 @@ button.search-item:hover {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
+}
+.create-parent .search-results {
+  position: static;
+  min-width: 0;
 }
 .create-parent .parent-chip {
   display: inline-flex;

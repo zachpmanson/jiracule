@@ -13,7 +13,6 @@ import {
 import { Board } from './Board'
 import { SearchHitContext } from './Card'
 import { CreateIssueDialog } from './CreateIssueDialog'
-import { InlineError } from './InlineError'
 import { IssueDetailModal } from './IssueDetailModal'
 import { SearchPanel } from './SearchPanel'
 import { errMsg } from '../util'
@@ -131,7 +130,6 @@ export function BoardPage() {
           onJqlChange={setJqlMode}
           onOpen={setOpenIssueKey}
         />
-        <InlineError error={del.error} />
         <button className="primary" onClick={() => setCreating(true)}>
           + New
         </button>

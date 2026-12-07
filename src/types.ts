@@ -124,7 +124,8 @@ export interface CreateIssueInput {
   issueType: string
   summary: string
   description?: string
-  assigneeId?: string
+  // null explicitly leaves the issue unassigned; undefined uses Jira's default.
+  assigneeId?: string | null
   // When set, the created issue is linked as a child of this issue. For subtasks
   // `issueType` must be a subtask-type name and the project must match the parent.
   parentKey?: string
