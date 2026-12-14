@@ -1,12 +1,36 @@
 // Run with node --test scripts/verify-intent.mjs in the project devshell.
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { changeDetail, changeLane, pendingChange } from '../src/intent.ts'
+import { changeDetail, changeLane, isJiraRefusal, jiraErrorMessage, pendingChange, pendingLabel, progressLabel } from '../src/intent.ts'
 
 const me = { accountId: 'me', displayName: 'Me' }
 const issue = { key: 'P-1', summary: 'A', statusId: '1', statusName: 'Open', assignee: me }
 const child = { ...issue, key: 'P-2', isSubtask: true, parent: { key: issue.key } }
 const page = (issues) => ({ issues, total: issues.length, nextCursor: null })
+
+test('mark the latest outstanding intent per field without mistaking cleared values or failures for success', () => {
+  const first = { write: { kind: 'edit', issue, patch: { assignee: undefined } } }
+  const move = { write: { kind: 'move', issue, statusIds: ['2'], statusName: 'Done' }, queued: true }
+  const entries = [first, move, { ...first, queued: true }]
+  assert.equal(pendingLabel(entries, issue.key, 'assignee'), 'Queued…')
+  assert.equal(pendingLabel(entries, issue.key, 'statusId'), 'Queued…')
+  assert.equal(pendingLabel(entries, issue.key, 'priority'), null)
+  assert.equal(pendingLabel(entries, child.key), null)
+  entries[2].error = 'rejected'
+  assert.equal(pendingLabel(entries, issue.key, 'assignee'), 'Saving…')
+  assert.equal(pendingLabel([{ ...move, queued: false }], issue.key), 'Moving…')
+  assert.equal(pendingLabel([{ ...first, error: 'unconfirmed' }], issue.key), null)
+  assert.equal(progressLabel({ write: { kind: 'delete', issue } }), 'Deleting P-1…')
+})
+
+test('explicit Jira refusals are retryable; timeouts, server errors and lost replies are unconfirmed', () => {
+  const refusal = jiraErrorMessage(403, 'No permission')
+  assert.equal(isJiraRefusal(refusal), true)
+  assert.equal(isJiraRefusal(jiraErrorMessage(409, 'No transition')), true)
+  assert.equal(isJiraRefusal(jiraErrorMessage(408, 'Timeout')), false)
+  assert.equal(isJiraRefusal(jiraErrorMessage(503, refusal)), false)
+  assert.equal(isJiraRefusal('Failed to fetch'), false)
+})
 
 test('independent create confirmations merge by Jira key, not by summary or arrival order', () => {
   const parent = { ...issue, subtasks: [] }

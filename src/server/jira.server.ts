@@ -21,13 +21,14 @@ import type {
 } from '../types'
 import type { JiraAuth } from './session.server'
 import { markdownToAdf } from './adf'
+import { jiraErrorMessage } from '../intent'
 
 export type { JiraAuth }
 
 export class JiraError extends Error {
   status: number
   constructor(message: string, status: number) {
-    super(message)
+    super(jiraErrorMessage(status, message))
     this.status = status
   }
 }

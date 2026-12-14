@@ -20,7 +20,7 @@ export function CreateIssueDialog({
   draft?: { id: number; input: CreateIssueInput }
   onClose: () => void
 }) {
-  const { submit: save, dismiss } = useSubmit()
+  const { submit: save } = useSubmit()
   const initial = draft?.input
   const [projectKey, setProjectKey] = useState(initial?.projectKey ?? defaultProjectKey)
   const [issueType, setIssueType] = useState(initial?.issueType ?? 'Task')
@@ -37,8 +37,7 @@ export function CreateIssueDialog({
   function submit(e: React.SyntheticEvent) {
     e.preventDefault()
     if (!projectKey.trim() || !summary.trim()) return
-    if (draft) dismiss(draft.id)
-    save({
+    const submitted = save({
       kind: 'create', boardId,
       input: {
         projectKey: projectKey.trim(),
@@ -48,8 +47,8 @@ export function CreateIssueDialog({
         assigneeId: assigneeId === JIRA_DEFAULT_ASSIGNEE ? undefined : assigneeId || null,
         parentKey: parent?.key,
       },
-    })
-    onClose()
+    }, draft?.id)
+    if (submitted) onClose()
   }
 
   return (

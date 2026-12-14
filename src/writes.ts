@@ -1,6 +1,7 @@
-import { useMutationState, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query'
+import { useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query'
 import { useToast } from './components/Toasts'
-import { changeDetail, changeLane, changeList, pendingChange, type Change, type Edit, type Write } from './intent'
+import { changeDetail, changeLane, changeList, pendingChange, WriteRejected, type Change, type Edit, type Write } from './intent'
+import { rejected, useSubmissions, writeKey } from './submissions'
 import { issueTypesQuery, keys, rememberWrite } from './queries'
 import * as api from './server/jira.functions'
 import type { Board, Issue, IssueDetail, LanePage } from './types'
@@ -21,9 +22,11 @@ async function send(qc: QueryClient, write: Write) {
     // Enter can beat issue-type discovery. Each draft waits for the same query,
     // not for the previous POST, and keeps its own summary and assignee.
     if (write.subtask) {
-      const types = await qc.fetchQuery(issueTypesQuery(input.projectKey))
+      const types = await qc.fetchQuery(issueTypesQuery(input.projectKey)).catch((error) => {
+        throw new WriteRejected(errMsg(error)) // no POST yet
+      })
       const type = types.find((t) => t.subtask)
-      if (!type) throw new Error('This project has no subtask issue type.')
+      if (!type) throw new WriteRejected('This project has no subtask issue type.')
       input = { ...input, issueType: type.name }
     }
     const issue = await api.createIssue({ data: input })
@@ -83,19 +86,6 @@ function confirm(qc: QueryClient, change: Change) {
   void qc.invalidateQueries({ queryKey: ['search'] })
 }
 
-const writeKey = ['issue-write'] as const
-export type Submission = { id: number; write: Write; error: string | null }
-
-export function useSubmissions() {
-  return useMutationState<Submission>({
-    filters: { mutationKey: writeKey, predicate: (m) => m.state.status === 'pending' || m.state.status === 'error' },
-    select: (m) => ({
-      id: m.mutationId, write: m.state.variables as Write,
-      error: m.state.status === 'error' ? errMsg(m.state.error) : null,
-    }),
-  })
-}
-
 export function useChanges() {
   const qc = useQueryClient()
   const latest = new Map<string, Issue>()
@@ -117,16 +107,33 @@ export function useSubmit() {
   const qc = useQueryClient()
   const notify = useToast()
   const cache = qc.getMutationCache()
-  function dismiss(id: number) {
-    const entry = cache.find({ mutationKey: writeKey, predicate: (m) => m.mutationId === id })
-    if (entry?.state.status === 'error') cache.remove(entry)
+  function failed(id: number) {
+    return cache.find({ mutationKey: writeKey, status: 'error', predicate: (m) => m.mutationId === id })
   }
-  function submit(write: Write) {
+  function dismiss(id: number) {
+    const entry = failed(id)
+    if (entry) cache.remove(entry)
+  }
+  function submit(write: Write, retryId?: number) {
+    if (retryId != null) {
+      const entry = failed(retryId)
+      if (!entry) return false
+      // Both Retry and Edit → Create must guard non-idempotent resubmission.
+      if (!rejected(entry.state.error) && (write.kind === 'create' || write.kind === 'comment')) {
+        const item = write.kind === 'comment' ? 'comment' : 'issue'
+        if (!window.confirm(`Jira may already have added this ${item}. Have you checked Jira and want to submit again? This could create a duplicate.`)) return false
+      }
+      cache.remove(entry)
+    }
     // TanStack scopes serialize writes to the same issue even across different
     // controls. The UI still projects queued edits in submission order. New
     // issues and comments have no shared scope and can finish in any order.
     const mutation = cache.build(qc, {
       mutationKey: writeKey,
+      retry: false,
+      // Keep recoverable drafts until Retry or Dismiss, even across navigation.
+      gcTime: write.kind === 'comment' || write.kind === 'create' || (write.kind === 'edit' &&
+        ('summary' in write.patch || 'description' in write.patch || 'labels' in write.patch)) ? Infinity : undefined,
       scope: 'issue' in write ? { id: write.issue.key } : undefined,
       mutationFn: (action: Write) => send(qc, action),
       onSuccess: (result) => {
@@ -142,11 +149,28 @@ export function useSubmit() {
         if (write.kind === 'delete') notify(`Deleted ${write.issue.key}.`, 'success')
       },
       onError: (error) => {
-        const label = 'issue' in write ? write.issue.key : write.kind === 'comment' ? 'comment' : write.input.summary
-        notify(`Could not save ${label}: ${errMsg(error)}`, 'error')
+        const label = write.kind === 'delete' ? `deletion of ${write.issue.key}`
+          : write.kind === 'move' ? `move of ${write.issue.key}`
+          : write.kind === 'edit' ? `${write.issue.key} ${Object.keys(write.patch)[0]}`
+          : write.kind === 'comment' ? `comment on ${write.key}` : write.input.summary
+        if (rejected(error)) {
+          notify(`Could not save ${label}: ${errMsg(error)}`, 'error')
+          return
+        }
+        notify(`Unconfirmed: ${label}. Check Jira before retrying. ${errMsg(error)}`, 'error')
+        // Reconcile on the next focus/open, not via an immediate stale GET that
+        // could erase a sibling comment confirmed alongside a dropped reply.
+        if ('issue' in write) rememberWrite(qc, write.issue)
+        const key = 'issue' in write ? write.issue.key : write.kind === 'comment' ? write.key : write.input.parentKey
+        if (key) void qc.invalidateQueries({ queryKey: keys.issue(key), refetchType: 'none' })
+        if (write.kind !== 'comment') {
+          void qc.invalidateQueries({ queryKey: ['board'], refetchType: 'none' })
+          void qc.invalidateQueries({ queryKey: ['search'], refetchType: 'none' })
+        }
       },
     })
-    void mutation.execute(write).catch(() => { /* Reported by onError; the failed draft remains retryable. */ })
+    void mutation.execute(write).then(() => cache.remove(mutation), () => { /* Reported by onError. */ })
+    return true
   }
   return { submit, dismiss }
 }

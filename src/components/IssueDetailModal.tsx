@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Assignee, Attachment, Issue, SubtaskRef } from '../types'
 import { changeDetail, type Edit } from '../intent'
-import { useChanges, useSubmissions, useSubmit } from '../writes'
-import { SubmissionState } from './SubmissionState'
+import { useChanges, useSubmit } from '../writes'
+import { useSubmissions } from '../submissions'
+import { Pending, SubmissionState } from './SubmissionState'
 import { formatBytes } from '../util'
 import {
   keys,
@@ -159,6 +160,7 @@ export function IssueDetailModal({
             ) : (
               <h2 className="detail-title">
                 <span>{issue.summary}</span>
+                <Pending issueKey={issueKey} field="summary" />
                 <button className="link-btn" onClick={startEditTitle}>
                   Edit
                 </button>
@@ -168,7 +170,7 @@ export function IssueDetailModal({
             <div className="detail-body">
               <div className="detail-main">
                 <div className="section-label">
-                  Description
+                  Description <Pending issueKey={issueKey} field="description" />
                   {!editingDesc && (
                     <button className="link-btn" onClick={startEdit}>
                       Edit
@@ -247,15 +249,15 @@ export function IssueDetailModal({
 
               <aside className="detail-side">
                 <dl className="detail-grid">
-                  <dt>Status</dt>
+                  <dt>Status <Pending issueKey={issueKey} field="statusId" /></dt>
                   <dd>
                     <StatusSelect issue={issue} />
                   </dd>
-                  <dt>Assignee</dt>
+                  <dt>Assignee <Pending issueKey={issueKey} field="assignee" /></dt>
                   <dd>
                     <AssigneeSelect issue={issue} assignable={assignable} />
                   </dd>
-                  <dt>Parent</dt>
+                  <dt>Parent <Pending issueKey={issueKey} field="parent" /></dt>
                   <dd>
                     {editingParent ? (
                       <ParentPicker
@@ -277,6 +279,7 @@ export function IssueDetailModal({
                             title={issue.parent.summary ?? issue.parent.key}
                           >
                             <span className="card-key">{issue.parent.key}</span>
+                            <Pending issueKey={issue.parent.key} field="summary" />
                             {issue.parent.summary && (
                               <span className="parent-summary">{issue.parent.summary}</span>
                             )}
@@ -296,7 +299,7 @@ export function IssueDetailModal({
                   </dd>
                   <dt>Type</dt>
                   <dd>{issue.issueType ?? '—'}</dd>
-                  <dt>Priority</dt>
+                  <dt>Priority <Pending issueKey={issueKey} field="priority" /></dt>
                   <dd>
                     <select
                       className="assignee-select"
@@ -319,7 +322,7 @@ export function IssueDetailModal({
                       ))}
                     </select>
                   </dd>
-                  <dt>Labels</dt>
+                  <dt>Labels <Pending issueKey={issueKey} field="labels" /></dt>
                   <dd>
                     {editingLabels ? (
                       <LabelsEditor
@@ -513,6 +516,7 @@ function SubtaskRow({
               <img src={subtask.issueTypeIconUrl} alt="" className="type-icon" />
             )}
             <span className="card-key">{subtask.key}</span>
+            <Pending issueKey={subtask.key} />
           </button>
           <div className="subtask-meta">
             <AssigneeSelect issue={subtask} assignable={assignable} className="subtask-assignee" />

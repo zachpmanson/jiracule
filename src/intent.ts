@@ -15,6 +15,52 @@ export type Write =
   | { kind: 'move'; issue: Issue; statusIds: string[]; statusName: string; transitionId?: string }
   | { kind: 'delete'; issue: Issue }
 
+export class WriteRejected extends Error {}
+
+// Error.message survives the server-function boundary, unlike custom Error
+// properties. Keep the RPC success payloads compatible with already open tabs.
+const refusal = 'Jira rejected the request: '
+export function jiraErrorMessage(status: number, message: string) {
+  return status >= 400 && status < 500 && status !== 408 ? refusal + message : `Jira HTTP ${status}: ${message}`
+}
+
+export function isJiraRefusal(message: string) {
+  return message.startsWith(refusal)
+}
+
+export type Submission = {
+  id: number
+  write: Write
+  queued: boolean
+  error: 'rejected' | 'unconfirmed' | null
+}
+
+// A queued change can already be visible. Label the latest intent for this
+// field, even if a different write on the same issue is still in flight.
+export function pendingLabel(entries: Submission[], key: string, field?: keyof IssueDetail) {
+  const entry = entries.filter(({ write, error }) => {
+    if (error || !('issue' in write) || write.issue.key !== key) return false
+    if (!field) return true
+    return write.kind === 'move' ? field === 'statusId' : write.kind === 'edit' && field in write.patch
+  }).at(-1)
+  if (!entry) return null
+  if (entry.queued) return 'Queued…'
+  if (entry.write.kind === 'delete') return 'Deleting…'
+  return entry.write.kind === 'move' ? 'Moving…' : 'Saving…'
+}
+
+export function progressLabel({ write, queued }: Submission) {
+  let action: string
+  switch (write.kind) {
+    case 'create': action = `Creating ${write.subtask ? 'subtask' : 'issue'} in ${write.input.parentKey ?? write.input.projectKey}`; break
+    case 'comment': action = `Adding comment to ${write.key}`; break
+    case 'edit': action = `Saving ${write.issue.key} ${Object.keys(write.patch)[0]}`; break
+    case 'move': action = `Moving ${write.issue.key}`; break
+    case 'delete': action = `Deleting ${write.issue.key}`; break
+  }
+  return `${queued ? 'Queued: ' : ''}${action}…`
+}
+
 // Only project the fields owned by this write. Never restore an old snapshot of
 // a whole issue or lane: it could erase another submission that has since won.
 export type Change = {

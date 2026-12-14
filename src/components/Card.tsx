@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import { useDraggable } from '@dnd-kit/core'
 import type { Issue } from '../types'
 import { Avatar } from './Avatar'
+import { Pending } from './SubmissionState'
 
 // Keys of issues matched by the active board search. Cards whose key is in this
 // set are ringed on the board so search hits are visible in context. Empty when
@@ -16,6 +17,7 @@ function CardInner({ issue }: { issue: Issue }) {
       <div className="card-meta">
         {issue.issueTypeIconUrl && <img src={issue.issueTypeIconUrl} alt="" className="type-icon" />}
         <span className="card-key">{issue.key}</span>
+        <Pending issueKey={issue.key} />
         {issue.priority && <span className="priority">{issue.priority}</span>}
         <div className="flex-1" />
         {issue.assignee && <Avatar person={issue.assignee} size="sm" />}

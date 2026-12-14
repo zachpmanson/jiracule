@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useQueryClient } from '@tanstack/react-query'
 import { NOT_AUTHENTICATED } from '../auth-constants'
 import { errMsg } from '../util'
+import { progressLabel } from '../intent'
+import { SubmissionContext, useWriteQueue } from '../submissions'
 
 type Toast = { id: number; message: string; kind: 'error' | 'success' }
 type Notify = (message: string, kind: Toast['kind']) => void
@@ -14,6 +16,13 @@ export function useToast() {
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const submissions = useWriteQueue()
+  // Removed rows have no local marker left. Keep their keys visible even
+  // when several unrelated edits are submitted behind them.
+  const pending = submissions.filter((entry) => !entry.error)
+  const deletes = pending.filter(({ write }) => write.kind === 'delete')
+  const other = pending.filter(({ write }) => write.kind !== 'delete')
+  const visible = other.slice(deletes.length ? -2 : -3)
   const [toasts, setToasts] = useState<Toast[]>([])
   const qc = useQueryClient()
   const nextId = useRef(0)
@@ -22,7 +31,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     // A burst of successful submissions must not evict an error before it's read.
     setToasts((current) => {
       const queue = [...current.filter((t) => t.kind !== kind || t.message !== message), toast]
-      const errors = queue.filter((t) => t.kind === 'error')
+      const errors = queue.filter((t) => t.kind === 'error').sort((a, b) => b.id - a.id)
       return [...errors, ...queue.filter((t) => t.kind === 'success').slice(-3)]
     })
   }, [])
@@ -39,8 +48,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   return (
     <ToastContext.Provider value={notify}>
-      {children}
+      <SubmissionContext.Provider value={submissions}>{children}</SubmissionContext.Provider>
       <div className="toast-stack" aria-live="polite" aria-relevant="additions">
+        {/* Stays visible when the originating row is removed, filtered out or unmounted. */}
+        {pending.length > 0 && (
+          <div role="status" className="rounded-card border border-line bg-surface px-3 py-2 text-[13px] shadow-card wrap-anywhere">
+            {deletes.length > 0 && <div>{deletes.map(progressLabel).join(' ')}</div>}
+            {visible.map((entry) => <div key={entry.id}>{progressLabel(entry)}</div>)}
+            {other.length > visible.length && <div>+ {other.length - visible.length} more pending</div>}
+          </div>
+        )}
         {toasts.slice(0, 3).map((toast) => <ToastItem key={toast.id} toast={toast} dismiss={dismiss} />)}
       </div>
     </ToastContext.Provider>

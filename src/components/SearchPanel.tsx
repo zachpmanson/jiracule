@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSearch } from '../queries'
 import { useChanges } from '../writes'
+import { Pending } from './SubmissionState'
 import { changeList } from '../intent'
 
 // SearchPanel is a debounced search over the current board's project. In the
@@ -95,6 +96,7 @@ export function SearchPanel({
               onClick={() => onOpen(i.key)}
             >
               <span className="card-key">{i.key}</span>
+              <Pending issueKey={i.key} />
               <span className="search-summary">{i.summary}</span>
               <span className="muted">{i.statusName}</span>
             </button>
