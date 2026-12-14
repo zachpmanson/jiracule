@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDroppable } from '@dnd-kit/core'
-import type { Column as ColumnType } from '../types'
-import { useLaneIssues, type StatusVars } from '../queries'
+import type { Column as ColumnType, Issue } from '../types'
+import { useLaneIssues } from '../queries'
+import { changeLane, type Change } from '../intent'
 import { errMsg } from '../util'
 import { Card } from './Card'
 
@@ -17,7 +18,7 @@ function Lane({
   dropStatusId,
   label,
   assigneeId,
-  moves,
+  changes,
   onTotal,
   onDelete,
   onOpen,
@@ -28,9 +29,9 @@ function Lane({
   dropStatusId: string
   label?: string
   assigneeId?: string
-  moves: StatusVars[]
+  changes: Change[]
   onTotal: (laneId: string, total: number | null) => void
-  onDelete: (key: string) => void
+  onDelete: (issue: Issue) => void
   onOpen: (key: string) => void
 }) {
   const { data, error, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isLoading } = useLaneIssues(
@@ -38,22 +39,9 @@ function Lane({
     statusIds,
     assigneeId,
   )
-  const pending = new Set(moves.map((move) => move.issue.key))
-  let issues = data?.pages.flatMap((page) => page.issues) ?? []
-  let total = data?.pages[0]?.total ?? null
-  // Draw only the pending card in its proposed lane. The underlying Jira pages
-  // stay intact, so a failed write can't undo changes to any other card.
-  for (const move of moves) {
-    if (!('targetStatusIds' in move) || move.boardId !== boardId) continue
-    const belongs = statusIds.includes(move.targetStatusIds[0]) &&
-      (assigneeId == null || move.issue.assignee?.accountId === assigneeId)
-    const present = issues.some((card) => card.key === move.issue.key)
-    if (present === belongs) continue
-    issues = belongs
-      ? [move.issue, ...issues]
-      : issues.filter((card) => card.key !== move.issue.key)
-    if (total != null) total = Math.max(0, total + (belongs ? 1 : -1))
-  }
+  const pages = changes.reduce((pages, change) => changeLane(pages, change, statusIds, assigneeId), data?.pages ?? [])
+  const issues = pages.flatMap((page) => page.issues)
+  const total = pages[0]?.total ?? null
 
   const { setNodeRef, isOver } = useDroppable({
     id: dropStatusId,
@@ -101,7 +89,6 @@ function Lane({
           <Card
             key={issue.key}
             issue={issue}
-            pending={pending.has(issue.key)}
             onDelete={onDelete}
             onOpen={onOpen}
           />
@@ -117,15 +104,15 @@ export function Column({
   boardId,
   column,
   assigneeId,
-  moves,
+  changes,
   onDelete,
   onOpen,
 }: {
   boardId: string
   column: ColumnType
   assigneeId?: string
-  moves: StatusVars[]
-  onDelete: (key: string) => void
+  changes: Change[]
+  onDelete: (issue: Issue) => void
   onOpen: (key: string) => void
 }) {
   // Stack lanes only when a non-pooled column exposes more than one named status
@@ -181,7 +168,7 @@ export function Column({
               dropStatusId={s.id}
               label={s.name}
               assigneeId={assigneeId}
-              moves={moves}
+              changes={changes}
               onTotal={reportTotal}
               onDelete={onDelete}
               onOpen={onOpen}
@@ -194,7 +181,7 @@ export function Column({
             statusIds={column.statusIds}
             dropStatusId={column.statusIds[0]}
             assigneeId={assigneeId}
-            moves={moves}
+            changes={changes}
             onTotal={reportTotal}
             onDelete={onDelete}
             onOpen={onOpen}

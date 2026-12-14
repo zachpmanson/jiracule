@@ -44,10 +44,7 @@ export const getIssueDetail = createServerFn({ method: 'GET' })
 export const createIssue = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .validator((d: CreateIssueInput) => d)
-  .handler(async ({ data, context }) => {
-    const key = await jira.createIssue(context.jira, data)
-    return jira.getIssue(context.jira, key)
-  })
+  .handler(({ data, context }) => jira.createIssue(context.jira, data))
 
 export const deleteIssue = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
@@ -74,34 +71,22 @@ export const getAssignableUsers = createServerFn({ method: 'GET' })
 export const updateIssueAssignee = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .validator((d: { issueKey: string; accountId: string | null }) => d)
-  .handler(async ({ data, context }) => {
-    await jira.updateIssueAssignee(context.jira, data.issueKey, data.accountId)
-    return jira.getIssue(context.jira, data.issueKey)
-  })
+  .handler(({ data, context }) => jira.updateIssueAssignee(context.jira, data.issueKey, data.accountId))
 
 export const updateIssueParent = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .validator((d: { issueKey: string; parentKey: string | null }) => d)
-  .handler(async ({ data, context }) => {
-    await jira.updateIssueParent(context.jira, data.issueKey, data.parentKey)
-    return jira.getIssue(context.jira, data.issueKey)
-  })
+  .handler(({ data, context }) => jira.updateIssueParent(context.jira, data.issueKey, data.parentKey))
 
 export const updateIssueLabels = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .validator((d: { issueKey: string; labels: string[] }) => d)
-  .handler(async ({ data, context }) => {
-    await jira.updateIssueLabels(context.jira, data.issueKey, data.labels)
-    return jira.getIssue(context.jira, data.issueKey)
-  })
+  .handler(({ data, context }) => jira.updateIssueLabels(context.jira, data.issueKey, data.labels))
 
 export const updateIssuePriority = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .validator((d: { issueKey: string; priorityName: string }) => d)
-  .handler(async ({ data, context }) => {
-    await jira.updateIssuePriority(context.jira, data.issueKey, data.priorityName)
-    return jira.getIssue(context.jira, data.issueKey)
-  })
+  .handler(({ data, context }) => jira.updateIssuePriority(context.jira, data.issueKey, data.priorityName))
 
 export const getLabelSuggestions = createServerFn({ method: 'GET' })
   .middleware([authMiddleware])

@@ -26,19 +26,16 @@ function CardInner({ issue }: { issue: Issue }) {
 
 export function Card({
   issue,
-  pending,
   onDelete,
   onOpen,
 }: {
   issue: Issue
-  pending: boolean
-  onDelete: (key: string) => void
+  onDelete: (issue: Issue) => void
   onOpen: (key: string) => void
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: issue.key,
     data: { issue },
-    disabled: pending,
   })
   const isSearchHit = useContext(SearchHitContext).has(issue.key)
 
@@ -60,7 +57,7 @@ export function Card({
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()
-          onDelete(issue.key)
+          onDelete(issue)
         }}
       >
         ×

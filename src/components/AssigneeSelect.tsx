@@ -1,28 +1,28 @@
-import type { Assignee } from '../types'
+import type { Assignee, Issue } from '../types'
+import { useSubmit } from '../writes'
 
 // Shared assignee control used by the main issue and each subtask row. A dropdown
-// of the project's assignable users plus an "Unassigned" option; selecting one
-// calls `onSelect` with the accountId (or null to unassign). The current assignee
-// is kept selectable even when the assignable list hasn't loaded or omits them.
+// of the project's assignable users plus an "Unassigned" option. Keep the
+// current assignee selectable even if the list hasn't loaded or omits them.
 export function AssigneeSelect({
-  assignee,
+  issue,
   assignable,
-  pending,
-  onSelect,
   className,
 }: {
-  assignee?: Assignee
+  issue: Issue
   assignable?: Assignee[]
-  pending: boolean
-  onSelect: (accountId: string | null) => void
   className?: string
 }) {
+  const { assignee } = issue
+  const { submit } = useSubmit()
   return (
     <select
       className={`assignee-select${className ? ` ${className}` : ''}`}
       value={assignee?.accountId ?? ''}
-      disabled={pending}
-      onChange={(e) => onSelect(e.target.value || null)}
+      onChange={(e) => {
+        const next = assignable?.find((user) => user.accountId === e.target.value)
+        submit({ kind: 'edit', issue, patch: { assignee: next } })
+      }}
       title="Change assignee"
     >
       <option value="">Unassigned</option>

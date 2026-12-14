@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { Assignee } from '../types'
-import { useCreateIssue, useSearch } from '../queries'
-import { InlineError } from './InlineError'
+import type { Assignee, CreateIssueInput } from '../types'
+import { useSearch } from '../queries'
+import { useSubmit } from '../writes'
 
 const JIRA_DEFAULT_ASSIGNEE = 'jira-default'
 
@@ -10,28 +10,37 @@ export function CreateIssueDialog({
   defaultProjectKey,
   assignees,
   me,
+  draft,
   onClose,
 }: {
   boardId: string
   defaultProjectKey: string
   assignees: Assignee[]
   me?: Assignee
+  draft?: { id: number; input: CreateIssueInput }
   onClose: () => void
 }) {
-  const create = useCreateIssue(boardId)
-  const [projectKey, setProjectKey] = useState(defaultProjectKey)
-  const [issueType, setIssueType] = useState('Task')
-  const [summary, setSummary] = useState('')
-  const [description, setDescription] = useState('')
-  const [assigneeChoice, setAssigneeChoice] = useState<string>()
+  const { submit: save, dismiss } = useSubmit()
+  const initial = draft?.input
+  const [projectKey, setProjectKey] = useState(initial?.projectKey ?? defaultProjectKey)
+  const [issueType, setIssueType] = useState(initial?.issueType ?? 'Task')
+  const [summary, setSummary] = useState(initial?.summary ?? '')
+  const [description, setDescription] = useState(initial?.description ?? '')
+  const [assigneeChoice, setAssigneeChoice] = useState(
+    initial ? (initial.assigneeId === null ? '' : initial.assigneeId ?? JIRA_DEFAULT_ASSIGNEE) : undefined,
+  )
   const assigneeId = assigneeChoice ?? me?.accountId ?? JIRA_DEFAULT_ASSIGNEE
-  const [parent, setParent] = useState<{ key: string; summary: string } | null>(null)
+  const [parent, setParent] = useState<{ key: string; summary: string } | null>(
+    initial?.parentKey ? { key: initial.parentKey, summary: '' } : null,
+  )
 
   function submit(e: React.SyntheticEvent) {
     e.preventDefault()
-    if (create.isPending || !projectKey.trim() || !summary.trim()) return
-    create.mutate(
-      {
+    if (!projectKey.trim() || !summary.trim()) return
+    if (draft) dismiss(draft.id)
+    save({
+      kind: 'create', boardId,
+      input: {
         projectKey: projectKey.trim(),
         issueType: issueType.trim() || 'Task',
         summary: summary.trim(),
@@ -39,8 +48,8 @@ export function CreateIssueDialog({
         assigneeId: assigneeId === JIRA_DEFAULT_ASSIGNEE ? undefined : assigneeId || null,
         parentKey: parent?.key,
       },
-      { onSuccess: onClose },
-    )
+    })
+    onClose()
   }
 
   return (
@@ -91,13 +100,12 @@ export function CreateIssueDialog({
           <span className="create-parent-label">Parent</span>
           <ParentField boardId={boardId} parent={parent} onChange={setParent} />
         </div>
-        <InlineError error={create.error} />
         <div className="modal-actions">
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={create.isPending}>
-            {create.isPending ? 'Creating…' : 'Create'}
+          <button type="submit" className="primary">
+            Create
           </button>
         </div>
       </form>

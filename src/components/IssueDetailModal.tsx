@@ -1,28 +1,19 @@
-import { useEffect, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import type { Assignee, Attachment, SubtaskRef } from '../types'
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { Assignee, Attachment, Issue, SubtaskRef } from '../types'
+import { changeDetail, type Edit } from '../intent'
+import { useChanges, useSubmissions, useSubmit } from '../writes'
+import { SubmissionState } from './SubmissionState'
 import { formatBytes } from '../util'
 import {
   keys,
-  useAddComment,
   useAssignableUsers,
-  useCreateSubtask,
-  useDeleteSubtask,
   useIssueDetail,
-  useIssueTransitions,
   useLabelSuggestions,
+  useMe,
   usePriorities,
-  useProjectIssueTypes,
+  issueTypesQuery,
   useSearch,
-  useTransitionIssue,
-  useStatusMoves,
-  useUpdateAssignee,
-  useUpdateDescription,
-  useUpdateLabels,
-  useUpdateParent,
-  useUpdatePriority,
-  useUpdateSubtaskAssignee,
-  useUpdateSummary,
 } from '../queries'
 import { Person } from './Avatar'
 import { AssigneeSelect } from './AssigneeSelect'
@@ -47,23 +38,22 @@ export function IssueDetailModal({
   issueKey: string
   boardId?: string
   onClose: () => void
-  onDelete: (key: string) => void
+  onDelete: (issue: Issue) => boolean
   onOpen?: (key: string) => void
 }) {
   const qc = useQueryClient()
-  const { data: issue, isLoading, error } = useIssueDetail(issueKey)
-  const { data: transitions } = useIssueTransitions(issueKey)
+  const { data: original, isLoading, error } = useIssueDetail(issueKey)
+  const changes = useChanges()
+  const issue = original && changes.reduce(changeDetail, original)
+  const { submit } = useSubmit()
+  const submissions = useSubmissions()
+  const comments = submissions.filter(({ write }) => write.kind === 'comment' && write.key === issueKey)
+  const { data: me } = useMe()
   const { data: assignable } = useAssignableUsers(issueKey)
-  const applyTransition = useTransitionIssue(boardId, issue?.parent?.key)
-  const statusPending = useStatusMoves().some((move) => move.issue.key === issueKey)
-  const updateAssignee = useUpdateAssignee(issueKey)
-  const updateDesc = useUpdateDescription(issueKey)
-  const updateSummary = useUpdateSummary(issueKey)
-  const updateParent = useUpdateParent(issueKey)
-  const updatePriority = useUpdatePriority(issueKey)
-  const updateLabels = useUpdateLabels(issueKey)
   const { data: priorities } = usePriorities()
-  const addComment = useAddComment(issueKey)
+  function edit(patch: Edit) {
+    if (issue) submit({ kind: 'edit', issue, patch })
+  }
 
   const [editingDesc, setEditingDesc] = useState(false)
   const [descDraft, setDescDraft] = useState('')
@@ -80,19 +70,22 @@ export function IssueDetailModal({
   function saveTitle() {
     const summary = titleDraft.trim()
     if (!summary) return
-    updateSummary.mutate(summary, { onSuccess: () => setEditingTitle(false) })
+    edit({ summary })
+    setEditingTitle(false)
   }
   function startEdit() {
     setDescDraft(issue?.description ?? '')
     setEditingDesc(true)
   }
   function saveDesc() {
-    updateDesc.mutate(descDraft, { onSuccess: () => setEditingDesc(false) })
+    edit({ description: descDraft })
+    setEditingDesc(false)
   }
   function submitComment() {
     const body = commentDraft.trim()
     if (!body) return
-    addComment.mutate(body, { onSuccess: () => setCommentDraft('') })
+    submit({ kind: 'comment', key: issueKey, body, author: me })
+    setCommentDraft('')
   }
 
   // Refetch this issue's detail when the window regains focus, so the open panel
@@ -138,6 +131,19 @@ export function IssueDetailModal({
 
         {isLoading && <div className="placeholder">Loading…</div>}
         <InlineError error={error} />
+        {submissions.map((entry) => {
+          const { write } = entry
+          if (!entry.error || write.kind !== 'edit' || write.issue.key !== issueKey) return null
+          const { patch } = write
+          const draft = 'summary' in patch ? patch.summary : 'description' in patch ? patch.description
+            : 'labels' in patch ? patch.labels.join(', ') : null
+          return draft !== null && (
+            <div key={entry.id} className="text-[13px]">
+              <div className="whitespace-pre-wrap break-words">{draft}</div>
+              <SubmissionState entry={entry} />
+            </div>
+          )
+        })}
 
         {issue && (
           <>
@@ -147,8 +153,6 @@ export function IssueDetailModal({
                 onChange={setTitleDraft}
                 onSave={saveTitle}
                 onCancel={() => setEditingTitle(false)}
-                pending={updateSummary.isPending}
-                error={updateSummary.error}
                 requireNonEmpty
                 singleLine
                 autoFocus
@@ -178,8 +182,6 @@ export function IssueDetailModal({
                     onChange={setDescDraft}
                     onSave={saveDesc}
                     onCancel={() => setEditingDesc(false)}
-                    pending={updateDesc.isPending}
-                    error={updateDesc.error}
                     rows={6}
                     autoFocus
                   />
@@ -207,9 +209,9 @@ export function IssueDetailModal({
                 )}
 
                 <div className="section-label section-label-spaced">
-                  Comments ({issue.comments.length})
+                  Comments ({issue.comments.length + comments.filter((c) => !c.error).length})
                 </div>
-                {issue.comments.length > 0 && (
+                {(issue.comments.length > 0 || comments.length > 0) && (
                   <ul className="comments">
                     {issue.comments.map((c) => (
                       <li key={c.id} className="comment">
@@ -222,6 +224,15 @@ export function IssueDetailModal({
                         </div>
                       </li>
                     ))}
+                    {comments.map((entry) => entry.write.kind === 'comment' && (
+                      <li key={`draft-${entry.id}`} className="comment">
+                        <div className="comment-head">
+                          <Person person={entry.write.author} />
+                          <SubmissionState entry={entry} />
+                        </div>
+                        <div className="comment-body"><Markdown source={entry.write.body} /></div>
+                      </li>
+                    ))}
                   </ul>
                 )}
                 <InlineEditor
@@ -229,11 +240,8 @@ export function IssueDetailModal({
                   value={commentDraft}
                   onChange={setCommentDraft}
                   onSave={submitComment}
-                  pending={addComment.isPending}
-                  error={addComment.error}
                   placeholder="Add a comment…"
                   saveLabel="Comment"
-                  savingLabel="Adding…"
                   requireNonEmpty
                 />
               </div>
@@ -242,43 +250,22 @@ export function IssueDetailModal({
                 <dl className="detail-grid">
                   <dt>Status</dt>
                   <dd>
-                    <StatusSelect
-                      statusName={issue.statusName}
-                      transitions={transitions}
-                      pending={statusPending || applyTransition.isPending}
-                      onSelect={(id) => {
-                        const transition = transitions?.find((item) => item.id === id)
-                        if (transition && !statusPending) applyTransition.mutate({ issue, transition })
-                      }}
-                    />
+                    <StatusSelect issue={issue} />
                   </dd>
                   <dt>Assignee</dt>
                   <dd>
-                    <AssigneeSelect
-                      assignee={issue.assignee}
-                      assignable={assignable}
-                      pending={updateAssignee.isPending}
-                      onSelect={(id) => updateAssignee.mutate(id)}
-                    />
+                    <AssigneeSelect issue={issue} assignable={assignable} />
                   </dd>
                   <dt>Parent</dt>
                   <dd>
                     {editingParent ? (
                       <ParentPicker
                         boardId={boardId}
-                        pending={updateParent.isPending}
-                        error={updateParent.error}
                         hasParent={!!issue.parent}
-                        onSelect={(key) =>
-                          updateParent.mutate(key, {
-                            onSuccess: () => setEditingParent(false),
-                          })
-                        }
-                        onClear={() =>
-                          updateParent.mutate(null, {
-                            onSuccess: () => setEditingParent(false),
-                          })
-                        }
+                        onSelect={(parent) => {
+                          edit({ parent })
+                          setEditingParent(false)
+                        }}
                         onCancel={() => setEditingParent(false)}
                       />
                     ) : (
@@ -315,9 +302,8 @@ export function IssueDetailModal({
                     <select
                       className="assignee-select"
                       value={issue.priority ?? ''}
-                      disabled={updatePriority.isPending}
                       onChange={(e) => {
-                        if (e.target.value) updatePriority.mutate(e.target.value)
+                        if (e.target.value) edit({ priority: e.target.value })
                       }}
                     >
                       {/* Keep the current priority selectable even if the list
@@ -339,13 +325,10 @@ export function IssueDetailModal({
                     {editingLabels ? (
                       <LabelsEditor
                         initial={issue.labels}
-                        pending={updateLabels.isPending}
-                        error={updateLabels.error}
-                        onSave={(labels) =>
-                          updateLabels.mutate(labels, {
-                            onSuccess: () => setEditingLabels(false),
-                          })
-                        }
+                        onSave={(labels) => {
+                          edit({ labels })
+                          setEditingLabels(false)
+                        }}
                         onCancel={() => setEditingLabels(false)}
                       />
                     ) : (
@@ -385,8 +368,7 @@ export function IssueDetailModal({
               <button
                 className="danger"
                 onClick={() => {
-                  onDelete(issueKey)
-                  onClose()
+                  if (onDelete(issue)) onClose()
                 }}
               >
                 Delete
@@ -418,35 +400,46 @@ function SubtaskSection({
   onOpen?: (key: string) => void
 }) {
   const [adding, setAdding] = useState(false)
+  const drafts = useSubmissions().filter(({ write }) =>
+    write.kind === 'create' && write.subtask && write.input.parentKey === parentKey)
   return (
     <>
       <div className="section-label section-label-spaced">
-        Subtasks ({subtasks.length})
+        Subtasks ({subtasks.length + drafts.filter((d) => !d.error).length})
         {canAdd && !adding && (
           <button className="link-btn" onClick={() => setAdding(true)}>
             Add subtask
           </button>
         )}
       </div>
-      {subtasks.length > 0 && (
+      {(subtasks.length > 0 || drafts.length > 0) && (
         <ul className="subtasks">
           {subtasks.map((s) => (
             <li key={s.key}>
               <SubtaskRow
                 subtask={s}
-                parentKey={parentKey}
-                boardId={boardId}
                 assignable={assignable}
                 onOpen={onOpen}
               />
+            </li>
+          ))}
+          {drafts.map((entry) => entry.write.kind === 'create' && (
+            <li key={`draft-${entry.id}`} className="subtask-card">
+              <div className="flex flex-wrap items-center gap-2">
+                <Person person={entry.write.assignee} />
+                <SubmissionState entry={entry} />
+              </div>
+              <div className="break-words">{entry.write.input.summary}</div>
             </li>
           ))}
         </ul>
       )}
       {adding && (
         <SubtaskComposer
+          key={parentKey}
           parentKey={parentKey}
           boardId={boardId}
+          assignable={assignable}
           onClose={() => setAdding(false)}
         />
       )}
@@ -499,22 +492,14 @@ function AttachmentSection({ attachments }: { attachments: Attachment[] }) {
 
 function SubtaskRow({
   subtask,
-  parentKey,
-  boardId,
   assignable,
   onOpen,
 }: {
   subtask: SubtaskRef
-  parentKey: string
-  boardId?: string
   assignable?: Assignee[]
   onOpen?: (key: string) => void
 }) {
-  const del = useDeleteSubtask(parentKey, boardId)
-  const { data: transitions } = useIssueTransitions(subtask.key)
-  const transition = useTransitionIssue(boardId, parentKey)
-  const statusPending = useStatusMoves().some((move) => move.issue.key === subtask.key)
-  const assignee = useUpdateSubtaskAssignee(subtask.key, parentKey)
+  const { submit } = useSubmit()
   return (
     <div className="subtask-row">
       <div className="subtask-card">
@@ -531,30 +516,14 @@ function SubtaskRow({
             <span className="card-key">{subtask.key}</span>
           </button>
           <div className="subtask-meta">
-            <AssigneeSelect
-              assignee={subtask.assignee}
-              assignable={assignable}
-              pending={assignee.isPending}
-              onSelect={(id) => assignee.mutate(id)}
-              className="subtask-assignee"
-            />
-            <StatusSelect
-              statusName={subtask.statusName}
-              transitions={transitions}
-              pending={statusPending || transition.isPending}
-              onSelect={(id) => {
-                const choice = transitions?.find((item) => item.id === id)
-                if (choice && !statusPending) transition.mutate({ issue: subtask, transition: choice })
-              }}
-              className="subtask-status"
-            />
+            <AssigneeSelect issue={subtask} assignable={assignable} className="subtask-assignee" />
+            <StatusSelect issue={subtask} className="subtask-status" />
             <button
               className="icon-btn subtask-delete"
               title={`Delete ${subtask.key}`}
-              disabled={del.isPending}
               onClick={() => {
                 if (window.confirm(`Delete ${subtask.key}? This cannot be undone.`))
-                  del.mutate(subtask.key)
+                  submit({ kind: 'delete', issue: subtask })
               }}
             >
               ×
@@ -579,15 +548,21 @@ function SubtaskRow({
 function SubtaskComposer({
   parentKey,
   boardId,
+  assignable,
   onClose,
 }: {
   parentKey: string
   boardId?: string
+  assignable?: Assignee[]
   onClose: () => void
 }) {
   const projectKey = parentKey.split('-')[0]
-  const { data: types } = useProjectIssueTypes(projectKey)
-  const create = useCreateSubtask(parentKey, boardId)
+  const { data: me } = useMe()
+  const { data: types, error: typeError, refetch } = useQuery(issueTypesQuery(projectKey))
+  const input = useRef<HTMLInputElement>(null)
+  const [choice, setChoice] = useState<string>()
+  const assigneeId = choice ?? me?.accountId
+  const { submit: save } = useSubmit()
   const [summary, setSummary] = useState('')
 
   const subtaskType = (types ?? []).find((t) => t.subtask)
@@ -595,11 +570,16 @@ function SubtaskComposer({
 
   function submit() {
     const s = summary.trim()
-    if (!s || !subtaskType) return
-    create.mutate(
-      { projectKey, issueType: subtaskType.name, summary: s },
-      { onSuccess: () => onClose() },
-    )
+    if (!s || noSubtaskType || assigneeId === undefined) return
+    save({
+      kind: 'create', subtask: true, boardId,
+      assignee: assigneeId === me?.accountId ? me : assignable?.find((u) => u.accountId === assigneeId),
+      input: { projectKey, parentKey, issueType: subtaskType?.name ?? '', summary: s, assigneeId: assigneeId || null },
+    })
+    setSummary('')
+    setChoice(undefined)
+    input.current?.focus()
+    requestAnimationFrame(() => input.current?.parentElement?.scrollIntoView({ block: 'nearest' }))
   }
 
   if (noSubtaskType) {
@@ -620,24 +600,48 @@ function SubtaskComposer({
         autoFocus
         placeholder="Subtask summary…"
         value={summary}
-        disabled={create.isPending}
+        ref={input}
         onChange={(e) => setSummary(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') submit()
-          else if (e.key === 'Escape') onClose()
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            submit()
+          } else if (e.key === 'Escape') {
+            e.stopPropagation()
+            onClose()
+          }
         }}
       />
-      <InlineError error={create.error} />
+      {!types && (typeError ? (
+        <div role="alert">
+          Could not load subtask types.{' '}
+          <button className="link-btn" onClick={() => void refetch()}>Retry</button>
+        </div>
+      ) : <div className="muted" role="status">Loading subtask types…</div>)}
       <div className="subtask-composer-actions">
-        <button className="link-btn" disabled={create.isPending} onClick={onClose}>
+        <select
+          aria-label="Subtask assignee"
+          className="mr-auto min-w-0 max-w-full"
+          disabled={!me}
+          value={assigneeId ?? ''}
+          onChange={(e) => setChoice(e.target.value)}
+        >
+          {me && <option value={me.accountId}>Assigned to me</option>}
+          <option value="">Unassigned</option>
+          {assignable?.filter((user) => user.accountId !== me?.accountId).map((user) => (
+            <option key={user.accountId} value={user.accountId}>{user.displayName}</option>
+          ))}
+        </select>
+        <button className="link-btn" onClick={onClose}>
           Cancel
         </button>
         <button
           className="primary"
-          disabled={create.isPending || !summary.trim() || !subtaskType}
+          disabled={!summary.trim() || assigneeId === undefined}
           onClick={submit}
         >
-          {create.isPending ? 'Adding…' : 'Add'}
+          Add
         </button>
       </div>
     </div>
@@ -648,19 +652,13 @@ function SubtaskComposer({
 // result list, but selecting a result sets the parent instead of opening it.
 function ParentPicker({
   boardId,
-  pending,
-  error,
   hasParent,
   onSelect,
-  onClear,
   onCancel,
 }: {
   boardId?: string
-  pending: boolean
-  error: unknown
   hasParent: boolean
-  onSelect: (key: string) => void
-  onClear: () => void
+  onSelect: (parent: Issue['parent']) => void
   onCancel: () => void
 }) {
   const [input, setInput] = useState('')
@@ -682,7 +680,6 @@ function ParentPicker({
         autoFocus
         placeholder="Search issues…"
         value={input}
-        disabled={pending}
         onChange={(e) => setInput(e.target.value)}
       />
       {open && (
@@ -696,8 +693,7 @@ function ParentPicker({
               key={i.key}
               type="button"
               className="search-item"
-              disabled={pending}
-              onClick={() => onSelect(i.key)}
+              onClick={() => onSelect({ key: i.key, summary: i.summary })}
             >
               <span className="card-key">{i.key}</span>
               <span className="search-summary">{i.summary}</span>
@@ -706,14 +702,13 @@ function ParentPicker({
           ))}
         </div>
       )}
-      <InlineError error={error} />
       <div className="parent-picker-actions">
         {hasParent && (
-          <button className="link-btn" disabled={pending} onClick={onClear}>
+          <button className="link-btn" onClick={() => onSelect(undefined)}>
             Clear parent
           </button>
         )}
-        <button className="link-btn" disabled={pending} onClick={onCancel}>
+        <button className="link-btn" onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -726,14 +721,10 @@ function ParentPicker({
 // one from the typed text). Editing is against a local draft; Save commits it.
 function LabelsEditor({
   initial,
-  pending,
-  error,
   onSave,
   onCancel,
 }: {
   initial: string[]
-  pending: boolean
-  error: unknown
   onSave: (labels: string[]) => void
   onCancel: () => void
 }) {
@@ -779,7 +770,6 @@ function LabelsEditor({
               <button
                 type="button"
                 aria-label={`Remove ${l}`}
-                disabled={pending}
                 onClick={() => remove(l)}
               >
                 ×
@@ -793,7 +783,6 @@ function LabelsEditor({
         autoFocus
         placeholder="Add a label…"
         value={input}
-        disabled={pending}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && typed) {
@@ -810,7 +799,6 @@ function LabelsEditor({
               key={s}
               type="button"
               className="search-item"
-              disabled={pending}
               onClick={() => add(s)}
             >
               {s}
@@ -820,7 +808,6 @@ function LabelsEditor({
             <button
               type="button"
               className="search-item"
-              disabled={pending}
               onClick={() => add(typed)}
             >
               + create “{typed}”
@@ -831,12 +818,11 @@ function LabelsEditor({
           )}
         </div>
       )}
-      <InlineError error={error} />
       <div className="parent-picker-actions">
-        <button className="link-btn" disabled={pending} onClick={() => onSave(draft)}>
+        <button className="link-btn" onClick={() => onSave(draft)}>
           Save
         </button>
-        <button className="link-btn" disabled={pending} onClick={onCancel}>
+        <button className="link-btn" onClick={onCancel}>
           Cancel
         </button>
       </div>

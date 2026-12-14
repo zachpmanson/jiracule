@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useSearch } from '../queries'
 import { errMsg } from '../util'
+import { useChanges } from '../writes'
+import { changeList } from '../intent'
 
 // SearchPanel is a debounced search over the current board's project. In the
 // default mode it matches issue summaries; with the JQL toggle on, the input is
@@ -36,7 +38,9 @@ export function SearchPanel({
     return () => clearTimeout(t)
   }, [input, q, onQueryChange])
 
-  const { data: results, isFetching, error } = useSearch(q, boardId, jql)
+  const { data, isFetching, error } = useSearch(q, boardId, jql)
+  const changes = useChanges()
+  const results = data && changes.reduce((list, change) => changeList(list, change), data)
   const open = focused && q.trim().length > 0
 
   return (

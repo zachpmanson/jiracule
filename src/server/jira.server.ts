@@ -519,8 +519,15 @@ export async function getIssueDetail(auth: JiraAuth, issueKey: string, reconcile
   // when there's more than one to order, re-fetch them via JQL (Jira applies its
   // own priority sequence natively). A single subtask needs no sorting.
   const embeddedSubtasks: SubtaskRef[] = (f.subtasks ?? []).map(toSubtaskRef)
-  const subtasks =
-    embeddedSubtasks.length > 1 ? await orderedSubtasks(auth, issueKey, reconcileIds) : embeddedSubtasks
+  // The direct read owns membership. Search may still contain a deleted child
+  // or omit a new one, so use its result for ordering, not as a replacement.
+  let subtasks = embeddedSubtasks
+  if (embeddedSubtasks.length > 1) {
+    const ordered = await orderedSubtasks(auth, issueKey, reconcileIds)
+    const remaining = new Map(embeddedSubtasks.map((s) => [s.key, s]))
+    subtasks = ordered.filter((s) => remaining.delete(s.key))
+    subtasks.push(...remaining.values())
+  }
   const comments: Comment[] = (f.comment?.comments ?? []).map((c) => ({
     id: c.id,
     author: toAssignee(c.author),
@@ -612,7 +619,7 @@ export async function projectIssueTypes(
   }))
 }
 
-export async function createIssue(auth: JiraAuth, input: CreateIssueInput): Promise<string> {
+export async function createIssue(auth: JiraAuth, input: CreateIssueInput): Promise<Issue> {
   const fields: Record<string, unknown> = {
     project: { key: input.projectKey },
     issuetype: { name: input.issueType },
@@ -622,8 +629,11 @@ export async function createIssue(auth: JiraAuth, input: CreateIssueInput): Prom
   if (input.assigneeId === null) fields.assignee = null
   else if (input.assigneeId) fields.assignee = { accountId: input.assigneeId }
   if (input.parentKey) fields.parent = { key: input.parentKey }
-  const r = await jiraFetch<{ key: string }>(auth, 'POST', '/rest/api/3/issue', { fields })
-  return r!.key
+  const created = await jiraFetch<{ id: string; key: string }>(auth, 'POST', '/rest/api/3/issue', { fields })
+  // The POST has committed. A failed read-back must never invite another POST.
+  return getIssue(auth, created!.key).catch(() => ({
+    id: created!.id, key: created!.key, summary: input.summary, statusId: '', statusName: '',
+  }))
 }
 
 export async function deleteIssue(auth: JiraAuth, issueKey: string): Promise<void> {
@@ -727,10 +737,12 @@ export async function assignableUsers(auth: JiraAuth, issueKey: string): Promise
   return (r ?? []).map((p) => toAssignee(p)!).filter(Boolean)
 }
 
-export async function addComment(auth: JiraAuth, issueKey: string, body: string): Promise<void> {
-  await jiraFetch(auth, 'POST', `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`, {
-    body: markdownToAdf(body),
-  })
+export async function addComment(auth: JiraAuth, issueKey: string, body: string): Promise<Comment> {
+  const comment = await jiraFetch<{ id: string; author?: RawPerson; created?: string }>(
+    auth, 'POST', `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`,
+    { body: markdownToAdf(body) },
+  )
+  return { id: comment!.id, body, author: toAssignee(comment!.author), created: comment!.created }
 }
 
 export async function search(auth: JiraAuth, jql: string): Promise<Issue[]> {

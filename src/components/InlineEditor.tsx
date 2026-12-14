@@ -1,6 +1,6 @@
-import { InlineError } from './InlineError'
+import { useRef } from 'react'
 
-// InlineEditor is the shared textarea + error + actions block used for editing a
+// InlineEditor is the shared textarea + actions block used for editing a
 // title/description and composing a comment. Controlled: the parent owns the
 // draft value. Omit `onCancel` for composers that only have a submit action.
 export function InlineEditor({
@@ -8,10 +8,7 @@ export function InlineEditor({
   onChange,
   onSave,
   onCancel,
-  pending = false,
-  error,
   saveLabel = 'Save',
-  savingLabel = 'Saving…',
   rows = 2,
   autoFocus = false,
   placeholder,
@@ -23,10 +20,7 @@ export function InlineEditor({
   onChange: (v: string) => void
   onSave: () => void
   onCancel?: () => void
-  pending?: boolean
-  error?: unknown
   saveLabel?: string
-  savingLabel?: string
   rows?: number
   autoFocus?: boolean
   placeholder?: string
@@ -36,17 +30,24 @@ export function InlineEditor({
   singleLine?: boolean
   className?: string
 }) {
-  const canSave = !pending && !(requireNonEmpty && !value.trim())
+  const input = useRef<HTMLTextAreaElement>(null)
+  const canSave = !requireNonEmpty || !!value.trim()
+  function save() {
+    if (!canSave) return
+    onSave()
+    if (!onCancel) input.current?.focus()
+  }
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key !== 'Enter') return
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
     const wantsSave = singleLine ? !e.shiftKey : e.metaKey || e.ctrlKey
     if (!wantsSave) return
     e.preventDefault()
-    if (canSave) onSave()
+    save()
   }
   return (
     <div className={`editor${className ? ` ${className}` : ''}`}>
       <textarea
+        ref={input}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={handleKeyDown}
@@ -54,15 +55,14 @@ export function InlineEditor({
         autoFocus={autoFocus}
         placeholder={placeholder}
       />
-      <InlineError error={error} />
       <div className="editor-actions">
         {onCancel && <button onClick={onCancel}>Cancel</button>}
         <button
           className="primary"
-          onClick={onSave}
-          disabled={pending || (requireNonEmpty && !value.trim())}
+          onClick={save}
+          disabled={!canSave}
         >
-          {pending ? savingLabel : saveLabel}
+          {saveLabel}
         </button>
       </div>
     </div>

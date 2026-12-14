@@ -6,11 +6,13 @@ import {
   useBoardAssignees,
   useBoardColumns,
   useBoards,
-  useDeleteIssue,
   useMe,
   useSearch,
 } from '../queries'
 import { Board } from './Board'
+import type { CreateIssueInput, Issue } from '../types'
+import { useSubmit, useSubmissions } from '../writes'
+import { SubmissionState } from './SubmissionState'
 import { SearchHitContext } from './Card'
 import { CreateIssueDialog } from './CreateIssueDialog'
 import { IssueDetailModal } from './IssueDetailModal'
@@ -33,7 +35,8 @@ export function BoardPage() {
   const board = boards?.find((b) => b.id === boardId)
   const columnsQ = useBoardColumns(boardId)
   const assigneesQ = useBoardAssignees(board?.projectKey ?? '')
-  const del = useDeleteIssue(boardId)
+  const { submit } = useSubmit()
+  const submissions = useSubmissions()
 
   // Filters live in the URL so they persist across reloads and are shareable.
   const assigneeFilter = search.assignee ?? ALL
@@ -50,7 +53,7 @@ export function BoardPage() {
   const assigneeId =
     assigneeFilter === ALL ? undefined : assigneeFilter === MINE ? me?.accountId : assigneeFilter
 
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<false | true | { id: number; input: CreateIssueInput }>(false)
   // The open issue lives in the URL so the back button closes the modal (and a
   // reload/share reopens it). Pushed (not replaced) so it's its own history entry.
   const openIssueKey = search.issue ?? null
@@ -102,8 +105,10 @@ export function BoardPage() {
     [searchResults.data],
   )
 
-  function handleDelete(key: string) {
-    if (window.confirm(`Delete ${key}? This cannot be undone.`)) del.mutate(key)
+  function handleDelete(issue: Issue) {
+    if (!window.confirm(`Delete ${issue.key}? This cannot be undone.`)) return false
+    submit({ kind: 'delete', issue })
+    return true
   }
 
   // Lanes own their own loading/error now, so the board only waits on columns.
@@ -135,6 +140,25 @@ export function BoardPage() {
         </button>
       </div>
 
+      {/* Jira chooses the initial status; don't guess a lane before it replies. */}
+      {submissions.map((entry) => {
+        const { write } = entry
+        if (write.kind !== 'create' || write.boardId !== boardId) return null
+        const { input } = write
+        if (write.subtask && openIssueKey === input.parentKey) return null
+        return (
+          <div key={entry.id} className="flex flex-wrap items-center gap-2 px-4 py-1 text-[13px]">
+            {write.subtask && (
+              <button className="link-btn" onClick={() => setOpenIssueKey(input.parentKey!)}>{input.parentKey}</button>
+            )}
+            <span className="truncate">{input.summary}</span>
+            {entry.error && !write.subtask && (
+              <button className="link-btn" onClick={() => setCreating({ id: entry.id, input })}>Edit</button>
+            )}
+            <SubmissionState entry={entry} />
+          </div>
+        )
+      })}
       <SearchHitContext.Provider value={searchHits}>
         <Board
           boardId={boardId}
@@ -149,6 +173,7 @@ export function BoardPage() {
         <CreateIssueDialog
           boardId={boardId}
           defaultProjectKey={board?.projectKey ?? ''}
+          draft={creating === true ? undefined : creating}
           assignees={assignees}
           me={me ?? undefined}
           onClose={() => setCreating(false)}
@@ -157,6 +182,7 @@ export function BoardPage() {
 
       {openIssueKey && (
         <IssueDetailModal
+          key={openIssueKey}
           issueKey={openIssueKey}
           boardId={boardId}
           onClose={() => setOpenIssueKey(null)}

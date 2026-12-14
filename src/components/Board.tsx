@@ -9,7 +9,8 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import type { Column as ColumnType, Issue } from '../types'
-import { useMoveIssue, useStatusMoves } from '../queries'
+import { useChanges, useSubmit } from '../writes'
+import { useBoards } from '../queries'
 import { useCardMotion } from './useCardMotion'
 import { CardOverlay } from './Card'
 import { Column } from './Column'
@@ -27,11 +28,12 @@ export function Board({
   boardId: string
   columns: ColumnType[]
   assigneeId?: string
-  onDelete: (key: string) => void
+  onDelete: (issue: Issue) => void
   onOpen: (key: string) => void
 }) {
-  const move = useMoveIssue()
-  const pending = useStatusMoves()
+  const { submit } = useSubmit()
+  const project = useBoards().data?.find((board) => board.id === boardId)?.projectKey
+  const changes = useChanges().filter(({ issue }) => issue.key.split('-')[0] === project)
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null)
   const suppressMotion = useRef(new Map<string, symbol>())
   const board = useCardMotion(boardId, assigneeId, suppressMotion)
@@ -45,9 +47,7 @@ export function Board({
     setActiveIssue(issue)
   }
 
-  // A drop target carries its lane's query key and destination status. Dropping
-  // moves the issue to that status via a workflow transition and shuffles the
-  // lane caches optimistically.
+  // Project the drop immediately, then let Jira resolve the workflow transition.
   function onDragEnd(e: DragEndEvent) {
     setActiveIssue(null)
     if (!e.over) return
@@ -57,17 +57,14 @@ export function Board({
     // A pooled lane represents every status it maps, not just its first.
     if (target.statusIds.includes(active.issue.statusId)) return
     const { issue } = active
-    if (pending.some((request) => request.issue.key === issue.key)) return
     const drag = Symbol()
     suppressMotion.current.set(issue.key, drag)
-    void move.mutateAsync({ issue, targetStatusIds: target.statusIds, boardId })
-      .catch(() => { /* The mutation reports the failure in a toast. */ })
-      .finally(() => {
-        // Let the rollback/confirmation render before allowing later non-drag motion.
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          if (suppressMotion.current.get(issue.key) === drag) suppressMotion.current.delete(issue.key)
-        }))
-      })
+    const column = columns.find((c) => c.statusIds.includes(target.statusIds[0]))
+    const status = column?.statuses?.find((s) => s.id === target.statusIds[0])
+    submit({ kind: 'move', issue, statusIds: target.statusIds, statusName: status?.name ?? column?.name ?? '' })
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (suppressMotion.current.get(issue.key) === drag) suppressMotion.current.delete(issue.key)
+    }))
   }
 
   return (
@@ -86,7 +83,7 @@ export function Board({
             boardId={boardId}
             column={c}
             assigneeId={assigneeId}
-            moves={pending}
+            changes={changes}
             onDelete={onDelete}
             onOpen={onOpen}
           />
