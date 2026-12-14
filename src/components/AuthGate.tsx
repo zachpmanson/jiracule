@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
+import { useToast } from './Toasts'
 import { NOT_AUTHENTICATED } from '../auth-constants'
 import { withBase } from '../base-path'
 import { useMe } from '../queries'
@@ -17,13 +18,15 @@ function ConnectScreen({ failure, retry, retrying }: {
 }) {
   const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
   const err = params?.get('authError')
+  const notify = useToast()
+  useEffect(() => {
+    if (err) notify(AUTH_ERRORS[err] ?? 'Sign-in failed.', 'error')
+  }, [err, notify])
   return (
     <div className="min-h-screen flex items-center justify-center p-6">
       <div className="bg-surface border border-solid border-line rounded-[10px] shadow-card p-8 max-w-[360px] w-full text-center">
         <h1 className="mt-0 mb-1 text-accent">jiracule</h1>
-        <p className="muted">{failure ? 'Could not check your Jira session.' : 'Connect your Jira account to continue.'}</p>
-        {failure && <p className="text-danger text-[13px]" role="alert">{failure}</p>}
-        {err && <p className="text-danger text-[13px]">{AUTH_ERRORS[err] ?? 'Sign-in failed.'}</p>}
+        <p className="muted">Connect your Jira account to continue.</p>
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           {retry && (
             <button

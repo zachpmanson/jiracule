@@ -18,7 +18,6 @@ import {
 import { Person } from './Avatar'
 import { AssigneeSelect } from './AssigneeSelect'
 import { InlineEditor } from './InlineEditor'
-import { InlineError } from './InlineError'
 import { Markdown } from './Markdown'
 import { StatusSelect } from './StatusSelect'
 
@@ -42,7 +41,7 @@ export function IssueDetailModal({
   onOpen?: (key: string) => void
 }) {
   const qc = useQueryClient()
-  const { data: original, isLoading, error } = useIssueDetail(issueKey)
+  const { data: original, isLoading, error, refetch } = useIssueDetail(issueKey)
   const changes = useChanges()
   const issue = original && changes.reduce(changeDetail, original)
   const { submit } = useSubmit()
@@ -130,7 +129,7 @@ export function IssueDetailModal({
         </div>
 
         {isLoading && <div className="placeholder">Loading…</div>}
-        <InlineError error={error} />
+        {error && <button onClick={() => void refetch()}>Retry loading {issueKey}</button>}
         {submissions.map((entry) => {
           const { write } = entry
           if (!entry.error || write.kind !== 'edit' || write.issue.key !== issueKey) return null
@@ -614,10 +613,7 @@ function SubtaskComposer({
         }}
       />
       {!types && (typeError ? (
-        <div role="alert">
-          Could not load subtask types.{' '}
-          <button className="link-btn" onClick={() => void refetch()}>Retry</button>
-        </div>
+        <button className="link-btn" onClick={() => void refetch()}>Retry loading subtask types</button>
       ) : <div className="muted" role="status">Loading subtask types…</div>)}
       <div className="subtask-composer-actions">
         <select

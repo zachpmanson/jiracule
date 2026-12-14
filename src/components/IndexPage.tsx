@@ -1,12 +1,12 @@
 import { Link } from '@tanstack/react-router'
 import { useBoards } from '../queries'
-import { errMsg, groupByProject } from '../util'
+import { groupByProject } from '../util'
 
 export function IndexPage() {
-  const { data: boards, isLoading, error } = useBoards()
+  const { data: boards, isLoading, error, refetch } = useBoards()
 
   if (isLoading) return <div className="placeholder">Loading boards…</div>
-  if (error) return <div className="placeholder error">{errMsg(error)}</div>
+  if (error && !boards) return <button onClick={() => void refetch()}>Retry loading boards</button>
 
   const groups = groupByProject(boards)
 

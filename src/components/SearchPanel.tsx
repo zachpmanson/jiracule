@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { useSearch } from '../queries'
-import { errMsg } from '../util'
 import { useChanges } from '../writes'
 import { changeList } from '../intent'
 
@@ -38,7 +37,7 @@ export function SearchPanel({
     return () => clearTimeout(t)
   }, [input, q, onQueryChange])
 
-  const { data, isFetching, error } = useSearch(q, boardId, jql)
+  const { data, isFetching, error, refetch } = useSearch(q, boardId, jql)
   const changes = useChanges()
   const results = data && changes.reduce((list, change) => changeList(list, change), data)
   const open = focused && q.trim().length > 0
@@ -83,7 +82,7 @@ export function SearchPanel({
         <div className="search-results">
           {isFetching && <div className="search-item muted">Searching…</div>}
           {!isFetching && error && (
-            <div className="search-item error">{errMsg(error)}</div>
+            <button className="search-item" onClick={() => void refetch()}>Retry search</button>
           )}
           {!isFetching && !error && results?.length === 0 && (
             <div className="search-item muted">No matches</div>

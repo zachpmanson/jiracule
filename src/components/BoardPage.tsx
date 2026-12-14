@@ -17,7 +17,6 @@ import { SearchHitContext } from './Card'
 import { CreateIssueDialog } from './CreateIssueDialog'
 import { IssueDetailModal } from './IssueDetailModal'
 import { SearchPanel } from './SearchPanel'
-import { errMsg } from '../util'
 
 const ALL = 'all'
 const MINE = 'me'
@@ -113,7 +112,7 @@ export function BoardPage() {
 
   // Lanes own their own loading/error now, so the board only waits on columns.
   if (columnsQ.isLoading) return <div className="placeholder">Loading board…</div>
-  if (columnsQ.error) return <div className="placeholder error">{errMsg(columnsQ.error)}</div>
+  if (columnsQ.error && !columnsQ.data) return <button onClick={() => void columnsQ.refetch()}>Retry loading board</button>
 
   return (
     <div className="board-page">

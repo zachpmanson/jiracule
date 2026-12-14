@@ -3,7 +3,6 @@ import { useDroppable } from '@dnd-kit/core'
 import type { Column as ColumnType, Issue } from '../types'
 import { useLaneIssues } from '../queries'
 import { changeLane, type Change } from '../intent'
-import { errMsg } from '../util'
 import { Card } from './Card'
 
 // A Lane is a single droppable region targeting one status (or, for a pooled
@@ -34,7 +33,7 @@ function Lane({
   onDelete: (issue: Issue) => void
   onOpen: (key: string) => void
 }) {
-  const { data, error, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isLoading } = useLaneIssues(
+  const { data, error, refetch, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isLoading } = useLaneIssues(
     boardId,
     statusIds,
     assigneeId,
@@ -83,7 +82,7 @@ function Lane({
       )}
       <div ref={setBodyRef} className="lane-body" data-lane={dropStatusId}>
         {isLoading && <div className="lane-note">Loading…</div>}
-        {error && <div className="lane-note error">{errMsg(error)}</div>}
+        {error && <button onClick={() => void refetch()}>Retry loading issues</button>}
         {!isLoading && !error && issues.length === 0 && <div className="lane-note">No issues</div>}
         {issues.map((issue) => (
           <Card
