@@ -382,7 +382,11 @@ button.search-item:hover {
 .column-body:has(.lane + .lane) .lane {
   min-height: 112px;
 }
-/* Each lane takes an equal share of the column and scrolls independently. */
+/* An empty section keeps one card's worth of drop space. Only populated
+   sections share the remaining height; single-status columns stay full size. */
+.column-body:has(.lane + .lane) .lane:not(:has(.card)) {
+  flex-grow: 0;
+}
 .lane {
   flex: 1;
   min-height: 0;
