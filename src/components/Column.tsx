@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDroppable } from '@dnd-kit/core'
-import type { Column as ColumnType, Issue } from '../types'
+import type { Column as ColumnType, Issue, StatusRef } from '../types'
 import { useLaneIssues } from '../queries'
 import { changeLane, type Change } from '../intent'
 import { Card } from './Card'
 
-// A Lane is a single droppable region targeting one status (or, for a pooled
-// Agile column, a set of statuses that all drop onto the first one). It owns its
-// own paginated query and infinite-scroll trigger, and reports its total up so
-// the column header can sum its lanes. `label` shows only when a column stacks
-// more than one status.
+// Each status is a drop target, including its label and empty space. Only the
+// body scrolls, so the target stays identifiable while paging through cards.
 function Lane({
   boardId,
-  laneId,
-  statusIds,
-  dropStatusId,
-  label,
+  status,
+  stacked,
   assigneeId,
   changes,
   onTotal,
@@ -23,16 +18,15 @@ function Lane({
   onOpen,
 }: {
   boardId: string
-  laneId: string
-  statusIds: string[]
-  dropStatusId: string
-  label?: string
+  status: StatusRef
+  stacked: boolean
   assigneeId?: string
   changes: Change[]
   onTotal: (laneId: string, total: number | null) => void
   onDelete: (issue: Issue) => void
   onOpen: (key: string) => void
 }) {
+  const statusIds = [status.id]
   const { data, error, refetch, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isLoading } = useLaneIssues(
     boardId,
     statusIds,
@@ -43,21 +37,17 @@ function Lane({
   const total = pages[0]?.total ?? null
 
   const { setNodeRef, isOver } = useDroppable({
-    id: dropStatusId,
-    data: { statusIds },
+    id: status.id,
+    data: { status },
   })
 
   // Report the lane's total up to the column (for its header badge).
-  useEffect(() => onTotal(laneId, total), [laneId, total, onTotal])
+  useEffect(() => onTotal(status.id, total), [status.id, total, onTotal])
 
   // Infinite scroll: observe a sentinel at the bottom of the (scrolling)
   // lane body and fetch the next page as it comes into view.
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const sentinelRef = useRef<HTMLDivElement | null>(null)
-  const setBodyRef = (el: HTMLDivElement | null) => {
-    bodyRef.current = el
-    setNodeRef(el)
-  }
   useEffect(() => {
     const root = bodyRef.current
     const target = sentinelRef.current
@@ -73,14 +63,14 @@ function Lane({
   }, [hasNextPage, isFetching, fetchNextPage, issues.length])
 
   return (
-    <div className={`lane${isOver ? ' over' : ''}`}>
-      {label && (
+    <div ref={setNodeRef} className={`lane${isOver ? ' over' : ''}`}>
+      {stacked && (
         <div className="lane-label">
-          <span>{label}</span>
+          <span>{status.name}</span>
           <span className="count">{total ?? '…'}</span>
         </div>
       )}
-      <div ref={setBodyRef} className="lane-body" data-lane={dropStatusId}>
+      <div ref={bodyRef} className="lane-body" data-lane={status.id}>
         {isLoading && <div className="lane-note">Loading…</div>}
         {error && <button onClick={() => void refetch()}>Retry loading issues</button>}
         {!isLoading && !error && issues.length === 0 && <div className="lane-note">No issues</div>}
@@ -114,26 +104,20 @@ export function Column({
   onDelete: (issue: Issue) => void
   onOpen: (key: string) => void
 }) {
-  // Stack lanes only when a non-pooled column exposes more than one named status
-  // (Jira Work Management). Otherwise render one pooled lane whose drop target is
-  // the column's primary status (Agile columns / single-status columns).
-  const stacked = !column.pooled && (column.statuses?.length ?? 0) > 1
-
-  // For a pooled column, surface the statuses it incorporates as header chips —
-  // its name often differs from (and hides) the statuses mapped into it. Skip a
-  // lone status whose name just repeats the column name (no new information).
-  const pooledNames = column.pooled ? (column.statuses?.map((s) => s.name) ?? []) : []
-  const statusChips =
-    pooledNames.length === 1 && pooledNames[0].toLowerCase() === column.name.toLowerCase()
-      ? []
-      : pooledNames
+  // Jira can omit names for statuses outside the current project. Never lose
+  // a mapped status (or its issues) just because its name wasn't resolved.
+  const stacked = column.statusIds.length > 1
+  const statuses = column.statusIds.map((id) => column.statuses?.find((s) => s.id === id) ?? {
+    id, name: stacked ? `Status ${id}` : column.name,
+  })
+  const single = !stacked && statuses[0]
 
   // Each lane reports its total; the header shows their sum (… until known).
   const [totals, setTotals] = useState<Record<string, number | null>>({})
   const reportTotal = useCallback((laneId: string, total: number | null) => {
     setTotals((prev) => (prev[laneId] === total ? prev : { ...prev, [laneId]: total }))
   }, [])
-  const known = Object.values(totals).filter((t): t is number => t != null)
+  const known = statuses.map(({ id }) => totals[id]).filter((t): t is number => t != null)
   const columnTotal = known.length ? known.reduce((a, b) => a + b, 0) : null
 
   return (
@@ -143,49 +127,26 @@ export function Column({
           <span>{column.name}</span>
           <span className="count">{columnTotal ?? '…'}</span>
         </div>
-        {statusChips.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {statusChips.map((name) => (
-              <span
-                key={name}
-                className="bg-line text-muted rounded-[4px] px-1.5 py-px text-[10px] font-semibold tracking-[0.02em] normal-case"
-              >
-                {name}
-              </span>
-            ))}
-          </div>
+        {single && single.name.toLowerCase() !== column.name.toLowerCase() && (
+          <span className="self-start bg-line text-muted rounded-[4px] px-1.5 py-px text-[10px] font-semibold tracking-[0.02em] normal-case">
+            {single.name}
+          </span>
         )}
       </div>
       <div className="column-body">
-        {stacked ? (
-          column.statuses!.map((s) => (
-            <Lane
-              key={s.id}
-              boardId={boardId}
-              laneId={s.id}
-              statusIds={[s.id]}
-              dropStatusId={s.id}
-              label={s.name}
-              assigneeId={assigneeId}
-              changes={changes}
-              onTotal={reportTotal}
-              onDelete={onDelete}
-              onOpen={onOpen}
-            />
-          ))
-        ) : (
+        {statuses.map((status) => (
           <Lane
+            key={status.id}
             boardId={boardId}
-            laneId="pooled"
-            statusIds={column.statusIds}
-            dropStatusId={column.statusIds[0]}
+            status={status}
+            stacked={stacked}
             assigneeId={assigneeId}
             changes={changes}
             onTotal={reportTotal}
             onDelete={onDelete}
             onOpen={onOpen}
           />
-        )}
+        ))}
       </div>
     </div>
   )

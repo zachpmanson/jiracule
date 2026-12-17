@@ -24,11 +24,10 @@ browser. See `README.md` for setup and running.
   toolbar (assignee filter + search), create + detail dialogs.
 
 **Boards → columns → statuses:** a board's columns come from its Agile
-*configuration*; each column maps to one or more issue statuses. Agile columns
-pool their statuses into a single lane (marked `pooled`, statuses shown as header
-chips); Work Management columns stack one labeled lane per status. Moving a card
-is a workflow *transition* into a status belonging to the target column (resolved
-server-side). Illegal moves surface an error and the optimistic move rolls back.
+*configuration*; each column maps to one or more issue statuses. Agile and Work
+Management columns stack one drop zone per status. Dragging a card targets only
+the status under the pointer, even within a column. Jira must allow that workflow
+*transition* or the optimistic move rolls back with an error.
 
 **Cache invalidation:** lane (column) queries live under the `['board', boardId,
 'lane', …]` key prefix (`keys.lanes`); board *metadata* lives under `['boards']`.

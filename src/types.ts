@@ -27,14 +27,8 @@ export interface StatusRef {
 export interface Column {
   name: string
   statusIds: string[]
-  // Named statuses the column incorporates. For a stacked column (pooled: falsy)
-  // the UI renders one labeled lane per status (e.g. a "Done" column holding both
-  // Done and Abandoned). For a pooled column they instead surface as chips in the
-  // header. May be absent when names couldn't be resolved.
+  // Names can be missing for some IDs on cross-project Agile boards.
   statuses?: StatusRef[]
-  // True for Agile columns, which pool their mapped statuses into a single lane
-  // (as Jira renders them) rather than stacking one lane per status.
-  pooled?: boolean
 }
 
 export interface Assignee {

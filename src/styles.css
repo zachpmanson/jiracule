@@ -374,6 +374,14 @@ button.search-item:hover {
 }
 
 /* --- lane (status sub-section within a column) --- */
+/* Keep a usable target per status even on short screens or tall workflows. */
+.column-body:has(.lane + .lane) {
+  overflow-y: auto;
+  padding-top: 3px;
+}
+.column-body:has(.lane + .lane) .lane {
+  min-height: 112px;
+}
 /* Each lane takes an equal share of the column and scrolls independently. */
 .lane {
   flex: 1;
@@ -409,7 +417,8 @@ button.search-item:hover {
   overflow: auto;
   border-radius: var(--radius);
 }
-.lane.over .lane-body {
+.lane.over {
+  border-radius: var(--radius);
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }

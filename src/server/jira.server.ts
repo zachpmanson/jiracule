@@ -249,9 +249,7 @@ async function agileBoardsByProject(auth: JiraAuth): Promise<Map<string, AgileBo
 export async function boardColumns(auth: JiraAuth, boardKey: string): Promise<Column[]> {
   const parsed = parseBoardKey(boardKey)
 
-  // The project's workflow statuses double as an id→name map so pooled Agile
-  // columns can label the statuses they incorporate, and as the source for the
-  // status-category fallback — so fetch them once and share.
+  // Use project statuses for both Agile lane labels and the category fallback.
   const statuses = await projectStatuses(auth, parsed.projectId)
   const names = new Map(statuses.map((s) => [s.id, s.name]))
 
@@ -287,10 +285,8 @@ async function projectStatuses(auth: JiraAuth, projectId: string): Promise<Proje
 }
 
 // agileColumns maps an Agile board's column configuration into our Column shape.
-// Statuses mapped into one column are pooled into a single lane (as Jira renders
-// them), so the column is marked `pooled` and drops onto its first status. The
-// config only carries status ids; `names` (when supplied) resolves them so the
-// header can show which statuses the column incorporates.
+// Preserve all mapped IDs in Jira order, including statuses missing from the
+// project name lookup. Each one gets a separate lane in the same column.
 async function agileColumns(
   auth: JiraAuth,
   boardId: string,
@@ -311,7 +307,6 @@ async function agileColumns(
         name: c.name,
         statusIds,
         statuses: resolved.length ? resolved : undefined,
-        pooled: true,
       }
     })
     .filter((c) => c.statusIds.length > 0) // drop unmapped columns (e.g. Backlog)
@@ -371,8 +366,8 @@ function projectColumns(statuses: ProjectStatus[]): Column[] {
     }))
 }
 
-// laneIssues fetches one page of a lane's issues. A lane targets one or more
-// statuses (an Agile column pools several); the board key carries the project
+// laneIssues fetches one page of issues. Older clients can still request
+// multiple statuses at once. The board key carries the project
 // it scopes to, so we query by JQL over that project and page with the search
 // endpoint's opaque cursor. The approximate total is fetched once, on the first
 // page (cursor undefined), since the /search/jql endpoint no longer returns

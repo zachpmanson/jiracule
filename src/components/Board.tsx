@@ -3,12 +3,13 @@ import {
   DndContext,
   DragOverlay,
   PointerSensor,
+  pointerWithin,
   useSensor,
   useSensors,
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core'
-import type { Column as ColumnType, Issue } from '../types'
+import type { Column as ColumnType, Issue, StatusRef } from '../types'
 import { useChanges, useSubmit } from '../writes'
 import { useBoards } from '../queries'
 import { useCardMotion } from './useCardMotion'
@@ -16,7 +17,7 @@ import { CardOverlay } from './Card'
 import { Column } from './Column'
 
 type DragData = { issue: Issue }
-type DropData = { statusIds: string[] }
+type DropData = { status: StatusRef }
 
 export function Board({
   boardId,
@@ -52,21 +53,18 @@ export function Board({
     if (!e.over) return
     const active = e.active.data.current as DragData | undefined
     const target = e.over.data.current as DropData | undefined
-    if (!active || !target) return
-    // A pooled lane represents every status it maps, not just its first.
-    if (target.statusIds.includes(active.issue.statusId)) return
+    if (!active || !target || target.status.id === active.issue.statusId) return
     const { issue } = active
     // Start the transition at the pointer's release position, not the dimmed source.
     const point = e.active.rect.current.translated
     if (point) drop.current = { key: issue.key, point, time: performance.now() }
-    const column = columns.find((c) => c.statusIds.includes(target.statusIds[0]))
-    const status = column?.statuses?.find((s) => s.id === target.statusIds[0])
-    submit({ kind: 'move', issue, statusIds: target.statusIds, statusName: status?.name ?? column?.name ?? '' })
+    submit({ kind: 'move', issue, statusIds: [target.status.id], statusName: target.status.name })
   }
 
   return (
     <DndContext
       sensors={sensors}
+      collisionDetection={pointerWithin}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onDragCancel={() => setActiveIssue(null)}
