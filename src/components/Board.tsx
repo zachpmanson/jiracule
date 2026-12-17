@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   DndContext,
   DragOverlay,
@@ -35,8 +35,7 @@ export function Board({
   const project = useBoards().data?.find((board) => board.id === boardId)?.projectKey
   const changes = useChanges().filter(({ issue }) => issue.key.split('-')[0] === project)
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null)
-  const suppressMotion = useRef(new Map<string, symbol>())
-  const board = useCardMotion(boardId, assigneeId, suppressMotion)
+  const { board, drop } = useCardMotion(boardId, assigneeId)
 
   // A small activation distance so clicking a card / its delete button doesn't
   // start a drag.
@@ -57,14 +56,12 @@ export function Board({
     // A pooled lane represents every status it maps, not just its first.
     if (target.statusIds.includes(active.issue.statusId)) return
     const { issue } = active
-    const drag = Symbol()
-    suppressMotion.current.set(issue.key, drag)
+    // Start the transition at the pointer's release position, not the dimmed source.
+    const point = e.active.rect.current.translated
+    if (point) drop.current = { key: issue.key, point, time: performance.now() }
     const column = columns.find((c) => c.statusIds.includes(target.statusIds[0]))
     const status = column?.statuses?.find((s) => s.id === target.statusIds[0])
     submit({ kind: 'move', issue, statusIds: target.statusIds, statusName: status?.name ?? column?.name ?? '' })
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (suppressMotion.current.get(issue.key) === drag) suppressMotion.current.delete(issue.key)
-    }))
   }
 
   return (
@@ -89,8 +86,7 @@ export function Board({
           />
         ))}
       </div>
-      {/* No drop animation: the card shouldn't fly back to its origin — the
-          optimistic move drops it straight into the target lane. */}
+      {/* Only the board animates the drop; dnd-kit would fly back to the source. */}
       <DragOverlay dropAnimation={null}>
         {activeIssue ? <CardOverlay issue={activeIssue} /> : null}
       </DragOverlay>

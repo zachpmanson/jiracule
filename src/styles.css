@@ -402,6 +402,7 @@ button.search-item:hover {
   padding: 0 6px;
 }
 .lane-body {
+  position: relative; /* Card offsets are relative to this scroll container. */
   flex: 1;
   min-height: 0;
   /* vertical scroll for many cards; horizontal scroll for a too-wide card */
@@ -425,6 +426,25 @@ button.search-item:hover {
 }
 .lane-sentinel {
   height: 1px;
+}
+
+/* Move only named cards, not a snapshot of the entire board. Keep dialogs
+   and notifications above them and the board interactive during a move. */
+:root:has(.board) {
+  view-transition-name: none;
+}
+:root:has(.board)::view-transition {
+  pointer-events: none;
+}
+:root:has(.board)::view-transition-group(*) {
+  animation-duration: 200ms;
+  animation-timing-function: ease-out;
+}
+:root:has(.board) .modal-backdrop {
+  view-transition-name: dialog;
+}
+:root:has(.board) .toast-stack {
+  view-transition-name: notifications;
 }
 
 /* --- card --- */
