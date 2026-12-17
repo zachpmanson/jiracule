@@ -14,7 +14,7 @@ import type { CreateIssueInput, Issue } from '../types'
 import { useSubmit } from '../writes'
 import { useSubmissions } from '../submissions'
 import { SubmissionState } from './SubmissionState'
-import { SearchHitContext } from './Card'
+import { SearchHitContext, type CardOrigin } from './Card'
 import { CreateIssueDialog } from './CreateIssueDialog'
 import { IssueDetailModal } from './IssueDetailModal'
 import { SearchPanel } from './SearchPanel'
@@ -56,6 +56,7 @@ export function BoardPage() {
   const [creating, setCreating] = useState<false | true | { id: number; input: CreateIssueInput }>(false)
   // The open issue lives in the URL so the back button closes the modal (and a
   // reload/share reopens it). Pushed (not replaced) so it's its own history entry.
+  const [origin, setOrigin] = useState<CardOrigin | null>(null)
   const openIssueKey = search.issue ?? null
   const setOpenIssueKey = (key: string | null) =>
     navigate({ search: (p) => ({ ...p, issue: key ?? undefined }) })
@@ -88,8 +89,9 @@ export function BoardPage() {
   // while it was open. Only fires on the open→closed transition, not on mount.
   const prevOpenIssueKey = useRef(openIssueKey)
   useEffect(() => {
-    if (prevOpenIssueKey.current && !openIssueKey) {
-      qc.invalidateQueries({ queryKey: keys.lanes(boardId) })
+    if (prevOpenIssueKey.current && prevOpenIssueKey.current !== openIssueKey) {
+      setOrigin(null)
+      if (!openIssueKey) qc.invalidateQueries({ queryKey: keys.lanes(boardId) })
     }
     prevOpenIssueKey.current = openIssueKey
   }, [openIssueKey, boardId, qc])
@@ -165,7 +167,10 @@ export function BoardPage() {
           columns={columnsQ.data ?? []}
           assigneeId={assigneeId}
           onDelete={handleDelete}
-          onOpen={setOpenIssueKey}
+          onOpen={(clicked) => {
+            setOrigin(clicked)
+            setOpenIssueKey(clicked.key)
+          }}
         />
       </SearchHitContext.Provider>
 
@@ -184,6 +189,7 @@ export function BoardPage() {
         <IssueDetailModal
           key={openIssueKey}
           issueKey={openIssueKey}
+          origin={origin?.key === openIssueKey ? origin : null}
           boardId={boardId}
           onClose={() => setOpenIssueKey(null)}
           onDelete={handleDelete}

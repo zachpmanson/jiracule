@@ -38,6 +38,35 @@ function transitionCards(moves: Move[]) {
   }
 }
 
+// Run on modal mount, before paint. Both endpoints exist by then, so the
+// snapshot doesn't have to guess when router navigation or Jira will finish.
+export function expandCard(card: HTMLElement, backdrop: HTMLElement) {
+  if (!document.startViewTransition || !card.isConnected || document.hidden ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches) return
+
+  card.dataset.opening = 'source'
+  backdrop.dataset.expanding = 'before'
+  let active = true
+  const transition = document.startViewTransition(() => {
+    if (!active) return
+    card.dataset.opening = 'behind'
+    backdrop.dataset.expanding = 'after'
+  })
+  const finish = () => {
+    if (!active) return
+    active = false
+    delete card.dataset.opening
+    // Don't replay the ordinary entrance animation after the morph.
+    backdrop.dataset.expanding = 'done'
+  }
+  void transition.ready.catch(() => {})
+  void transition.finished.then(finish)
+  return () => {
+    if (active) transition.skipTransition()
+    finish()
+  }
+}
+
 export function useCardMotion(boardId: string, assigneeId?: string) {
   const board = useRef<HTMLDivElement>(null)
   const drop = useRef<{ key: string; point: Position; time: number } | null>(null)
@@ -85,7 +114,8 @@ export function useCardMotion(boardId: string, assigneeId?: string) {
         placement.removedAt ??= now
         if (now - placement.removedAt > MOVE_WINDOW_MS) last.delete(key)
       }
-      if (moves.length) {
+      // A lane refresh shouldn't interrupt the foreground dialog opening.
+      if (moves.length && !node.querySelector('[data-opening]')) {
         cancel?.()
         cancel = transitionCards(moves)
       }

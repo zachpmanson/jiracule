@@ -13,7 +13,7 @@ import type { Column as ColumnType, Issue, StatusRef } from '../types'
 import { useChanges, useSubmit } from '../writes'
 import { useBoards } from '../queries'
 import { useCardMotion } from './useCardMotion'
-import { CardOverlay } from './Card'
+import { CardOverlay, type CardOrigin } from './Card'
 import { Column } from './Column'
 
 type DragData = { issue: Issue }
@@ -30,7 +30,7 @@ export function Board({
   columns: ColumnType[]
   assigneeId?: string
   onDelete: (issue: Issue) => void
-  onOpen: (key: string) => void
+  onOpen: (origin: CardOrigin) => void
 }) {
   const { submit } = useSubmit()
   const project = useBoards().data?.find((board) => board.id === boardId)?.projectKey
