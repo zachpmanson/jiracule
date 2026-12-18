@@ -26,8 +26,6 @@ function CardInner({ issue }: { issue: Issue }) {
   )
 }
 
-export type CardOrigin = { key: string; summary: string; card: HTMLElement }
-
 export function Card({
   issue,
   onDelete,
@@ -35,7 +33,7 @@ export function Card({
 }: {
   issue: Issue
   onDelete: (issue: Issue) => void
-  onOpen: (origin: CardOrigin) => void
+  onOpen: (key: string) => void
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: issue.key,
@@ -51,7 +49,7 @@ export function Card({
       ref={setNodeRef}
       data-issue-key={issue.key}
       className={`card${isDragging ? ' dragging-source' : ''}${isSearchHit ? ' search-hit' : ''}`}
-      onClick={(e) => onOpen({ key: issue.key, summary: issue.summary, card: e.currentTarget })}
+      onClick={() => onOpen(issue.key)}
       {...attributes}
       {...listeners}
     >

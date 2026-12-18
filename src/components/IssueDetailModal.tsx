@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Assignee, Attachment, Issue, SubtaskRef } from '../types'
 import { changeDetail, type Edit } from '../intent'
@@ -21,8 +21,6 @@ import { AssigneeSelect } from './AssigneeSelect'
 import { InlineEditor } from './InlineEditor'
 import { Markdown } from './Markdown'
 import { StatusSelect } from './StatusSelect'
-import type { CardOrigin } from './Card'
-import { expandCard } from './useCardMotion'
 
 function fmtDate(iso?: string) {
   if (!iso) return '—'
@@ -32,24 +30,18 @@ function fmtDate(iso?: string) {
 
 export function IssueDetailModal({
   issueKey,
-  origin,
   boardId,
   onClose,
   onDelete,
   onOpen,
 }: {
   issueKey: string
-  origin: CardOrigin | null
   boardId?: string
   onClose: () => void
   onDelete: (issue: Issue) => boolean
   onOpen?: (key: string) => void
 }) {
   const qc = useQueryClient()
-  const backdrop = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    if (origin && backdrop.current) return expandCard(origin.card, backdrop.current)
-  }, [origin])
   const { data: original, isLoading, error, refetch } = useIssueDetail(issueKey)
   const changes = useChanges()
   const issue = original && changes.reduce(changeDetail, original)
@@ -123,7 +115,7 @@ export function IssueDetailModal({
   }, [editingTitle, editingDesc, editingParent, editingLabels, onClose])
 
   return (
-    <div ref={backdrop} className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div className="modal detail" onClick={(e) => e.stopPropagation()}>
         <div className="detail-head">
           <div className="detail-idline">
@@ -137,18 +129,6 @@ export function IssueDetailModal({
           </button>
         </div>
 
-        {/* The shared heading needs a destination even on the first, uncached open. */}
-        {!editingTitle && (issue || origin) && (
-          <h2 className="detail-title">
-            <span>{issue?.summary ?? origin?.summary}</span>
-            <Pending issueKey={issueKey} field="summary" />
-            {issue && (
-              <button className="link-btn" onClick={startEditTitle}>
-                Edit
-              </button>
-            )}
-          </h2>
-        )}
         {isLoading && <div className="placeholder">Loading…</div>}
         {error && <button onClick={() => void refetch()}>Retry loading {issueKey}</button>}
         {submissions.map((entry) => {
@@ -167,7 +147,7 @@ export function IssueDetailModal({
 
         {issue && (
           <>
-            {editingTitle && (
+            {editingTitle ? (
               <InlineEditor
                 value={titleDraft}
                 onChange={setTitleDraft}
@@ -177,6 +157,14 @@ export function IssueDetailModal({
                 singleLine
                 autoFocus
               />
+            ) : (
+              <h2 className="detail-title">
+                <span>{issue.summary}</span>
+                <Pending issueKey={issueKey} field="summary" />
+                <button className="link-btn" onClick={startEditTitle}>
+                  Edit
+                </button>
+              </h2>
             )}
 
             <div className="detail-body">

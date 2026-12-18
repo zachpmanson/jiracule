@@ -3,7 +3,7 @@ import { useDroppable } from '@dnd-kit/core'
 import type { Column as ColumnType, Issue, StatusRef } from '../types'
 import { useLaneIssues } from '../queries'
 import { changeLane, type Change } from '../intent'
-import { Card, type CardOrigin } from './Card'
+import { Card } from './Card'
 
 // Each status is a drop target, including its label and empty space. Only the
 // body scrolls, so the target stays identifiable while paging through cards.
@@ -24,7 +24,7 @@ function Lane({
   changes: Change[]
   onTotal: (laneId: string, total: number | null) => void
   onDelete: (issue: Issue) => void
-  onOpen: (origin: CardOrigin) => void
+  onOpen: (key: string) => void
 }) {
   const statusIds = [status.id]
   const { data, error, refetch, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isLoading } = useLaneIssues(
@@ -102,7 +102,7 @@ export function Column({
   assigneeId?: string
   changes: Change[]
   onDelete: (issue: Issue) => void
-  onOpen: (origin: CardOrigin) => void
+  onOpen: (key: string) => void
 }) {
   // Jira can omit names for statuses outside the current project. Never lose
   // a mapped status (or its issues) just because its name wasn't resolved.
